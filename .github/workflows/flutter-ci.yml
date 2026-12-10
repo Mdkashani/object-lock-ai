@@ -27,6 +27,8 @@ jobs:
           cache: true
       - name: Generate Android platform scaffold
         run: flutter create --platforms=android --project-name object_lock_ai .
+      - name: Configure microphone permission
+        run: python3 tool/ensure_android_permissions.py
       - name: Resolve dependencies
         run: flutter pub get
       - name: Static analysis

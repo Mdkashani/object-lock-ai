@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -98,9 +99,14 @@ class _CameraHomeScreenState extends State<CameraHomeScreen> {
     }
   }
 
+  Future<void> _disposeRecorder() async {
+    if (_isRecording) await _recorder.stop();
+    await _recorder.dispose();
+  }
+
   @override
   void dispose() {
-    _recorder.dispose();
+    unawaited(_disposeRecorder());
     super.dispose();
   }
 

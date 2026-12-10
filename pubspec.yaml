@@ -9,6 +9,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  material_ui: ^1.0.0
   record: ^6.0.0
   path_provider: ^2.1.5
 

@@ -3,23 +3,23 @@ import 'package:object_lock_ai/engines/tracking/target_state.dart';
 
 void main() {
   group('TargetState', () {
-    test('starts tracking after a target is selected', () {
-      expect(TargetState.fromSelection(), TargetTrackingStatus.tracking);
+    test('starts in tracking state after target selection', () {
+      expect(TargetState.fromSelection().status, TargetTrackingStatus.tracking);
     });
 
-    test('moves from tracking to lost while preserving last known box', () {
+    test('transitions from tracking to lost and requires confirmation', () {
       final state = TargetState.fromSelection().markLost();
       expect(state.status, TargetTrackingStatus.lost);
       expect(state.requiresUserConfirmation, isTrue);
     });
 
-    test('reacquisition is proposed but requires user confirmation', () {
+    test('proposes reacquisition without silently resuming tracking', () {
       final state = TargetState.fromSelection().markLost().proposeReacquisition();
       expect(state.status, TargetTrackingStatus.reacquisitionPending);
       expect(state.requiresUserConfirmation, isTrue);
     });
 
-    test('confirmation resumes tracking', () {
+    test('resumes only after explicit confirmation', () {
       final state = TargetState.fromSelection()
           .markLost()
           .proposeReacquisition()

@@ -4,125 +4,148 @@ Review date: 2026-12-11
 
 ## Integration principles
 
-- Keep the existing Flutter app and its camera lifecycle as the application shell.
-- Keep image acquisition, detection, tracking, rendering, and recording behind separate boundaries.
-- Port only small, license-compatible algorithms where doing so is simpler and safer than importing another app.
-- Do not copy app-level UI, state-management frameworks, or unlicensed source.
+- Keep the existing Flutter app and camera lifecycle as the application shell.
+- Separate camera acquisition, frame throttling, detector inference, tracking, overlay rendering, and recording.
+- Keep the tracking domain model project-owned and independent of the detector package.
+- Adapt only the minimum algorithmic ideas needed; do not transplant unrelated app UI or state-management frameworks.
 - A temporary Track ID is not a verified employee identity.
 
-## Reviewed public repositories
-
-### 1. stefano-code/MultiPoseEstimation
+## 1. stefano-code/MultiPoseEstimation
 
 Source: https://github.com/stefano-code/MultiPoseEstimation  
-License: MIT. The applicable notice is retained in `third_party/licenses/MULTIPOSE_MIT.txt`.
+License: MIT. The applicable notice is retained in third_party/licenses/MULTIPOSE_MIT.txt.
 
 Reviewed: MoveNet MultiPose inference, bounding-box IoU association, OKS/keypoint association, greedy matching, and stale-track expiry.
 
-Decision:
-- Adapt the detector-independent IoU association baseline into this project's Dart tracking engine.
-- Do not copy the Android Camera2 application or its UI.
-- Keep OKS/keypoint matching as a later option if appearance/pose cues are required and can be validated on the target phone.
-- The upstream greedy tracker expects confidence-ordered detections and has an empty-similarity edge case. Our implementation sorts by confidence and handles empty frames explicitly.
+Use in this project:
+- The detector-independent IoU association baseline in lib/engines/tracking/multi_person_tracker.dart was adapted from its bounding-box association approach.
+- The tracker sorts detections by confidence, handles empty frames, enforces one-to-one assignment, and expires stale tracks.
+- Android Camera2 application code and UI were not copied.
+- OKS/keypoint matching remains a future option only if pose-based cues are justified and validated on the target device.
 
-### 2. hugocornellier/object_detection
+## 2. hugocornellier/object_detection
 
 Source: https://github.com/hugocornellier/object_detection  
-License: Apache-2.0 for package source. Its NOTICE also documents the Google MediaPipe model assets and COCO dataset attribution.
+Package: object_detection: ^2.0.0  
+License: Apache-2.0 for package source. See:
+- third_party/licenses/OBJECT_DETECTION_APACHE_2.0.txt
+- third_party/licenses/OBJECT_DETECTION_NOTICE.txt
 
-Current upstream package version reviewed: 2.0.0.
+Compatibility reviewed:
 - Requires Dart >=3.10.0 and Flutter >=3.47.5.
-- The current GitHub CI uses Flutter 3.50.3, which satisfies the Flutter floor; this project must raise its declared Dart lower bound to >=3.10.0 before adding the dependency.
-- Provides EfficientDet-Lite0/Lite2 inference in a background isolate and a direct `detectFromCameraImage` API.
-- Supports category allowlists, confidence thresholds, frame rotation, and image downscaling.
-- Model weights are not included in the published package by default. The upstream `download_models` CLI can bundle selected model assets into the app and verifies downloaded files with SHA-256.
-- Lite0 is approximately 13.8 MB; Lite2 approximately 23.1 MB. Model bundling affects APK size. The model NOTICE must be retained.
+- CI uses Flutter stable 3.50.3; the app's Dart lower bound is now >=3.10.0.
+- EfficientDet-Lite0 is used first; inference runs in the package's background isolate.
+- detectFromCameraImage performs camera-plane packing, color conversion, optional rotation, and downscaling off the UI thread.
+- The detector is configured for the COCO person category, score threshold 0.1, maximum 30 detections, and maximum frame dimension 640.
+- Model weights are not part of the pub.dev package. CI runs dart run object_detection:download_models --models efficientdet_lite0.tflite --no-pubspec before analysis/build. The package downloader verifies the model checksum. The model is not committed to this repository.
+- The model is approximately 13.8 MB. Its MediaPipe/COCO attribution is retained in the NOTICE file.
 
-Decision:
-- This is the preferred detector candidate for the Android-first live-camera stage.
-- Use EfficientDet-Lite0 first for a lower model-size/inference-cost baseline.
-- Integrate it through a project-owned detector adapter; do not make the UI depend directly on third-party detection classes.
-- Before enabling it in the production camera loop, verify orientation, frame throttling, memory use, thermal behavior, cold-start model load, and APK size on a physical Android phone.
-- The package is reviewed but not yet added to pubspec or connected to the camera stream in this integration commit.
+Project-owned adapter:
+- lib/engines/detection/efficientdet_person_detector.dart is the only app-facing boundary to the package's result types.
+- It converts pixel-space detections into normalized PersonDetection values.
+- The tracker and UI do not depend on third-party detection classes.
 
-### 3. samimalikdev/mediavision
+## 3. samimalikdev/mediavision
 
 Source: https://github.com/samimalikdev/mediavision
 
-Reviewed: Flutter-to-Kotlin MethodChannel boundary, native processor pattern, EfficientDet-Lite/crowd detection, and camera frame throttling.
+Reviewed:
+- Flutter camera image stream lifecycle and frame throttling.
+- Flutter-to-Kotlin MethodChannel separation.
+- Native background executor and processor lifecycle.
+- EfficientDet-Lite person filtering and result delivery.
 
-Decision:
-- No source or model assets copied. No repository license file was found in the inspected repository tree, so reuse rights are not established.
-- The existing Flutter architecture does not need its GetX app-level structure.
-- Revisit only if profiling proves that a native Kotlin bridge is necessary.
+Permission record (user-reported, not independently witnessed):
+- On 2026-12-11, the user reported a direct Zoom conversation with the repository author.
+- According to the user, the author said the project was made public so others could freely use and develop all its code, and explicitly confirmed personal and commercial use plus public distribution of derivative work.
+- The upstream README describes the project as MIT-licensed and links to a LICENSE file, but the inspected repository tree did not contain a LICENSE file. The permission record is therefore based on the user's report of the direct author conversation, not on a checked-in license document.
+- No MediaVision source files or model binaries have been copied into this repository in this integration. Its frame-processing and native-boundary ideas informed the design.
+- If direct source code is copied in a later change, retain a written copy of the permission or ask the author to add the LICENSE file so the provenance is auditable.
 
-### 4. FoundationVision/ByteTrack
+Architecture decision:
+- Do not add a second Kotlin/TFLite inference stack alongside object_detection. The selected package already performs YUV conversion, rotation, downscaling, and inference in a background isolate. A parallel MethodChannel + MediaPipe pipeline would duplicate the detector, increase APK/native dependency complexity, and create two competing frame paths.
+- Revisit a dedicated Kotlin bridge only if physical-device profiling demonstrates a measurable limitation that the selected package cannot address.
+
+## 4. FoundationVision/ByteTrack
 
 Source: https://github.com/FoundationVision/ByteTrack  
-License: MIT.
+License: MIT. The license text is retained in third_party/licenses/BYTETRACK_MIT.txt.
 
-Reviewed: two-stage association strategy and low-confidence detection recovery. The upstream implementation is Python/PyTorch/YOLOX-oriented, not a drop-in Flutter/Android library.
+Reviewed: two-stage association and low-confidence detection recovery. The upstream implementation is Python/PyTorch/YOLOX-oriented, not a drop-in Flutter/Android library.
 
-Decision:
-- No source code copied.
-- Keep the current lightweight IoU tracker as the first baseline.
-- Consider a carefully tested ByteTrack-inspired Dart/native implementation only if crossing, occlusion, or crowded-scene tests show the baseline is insufficient. Do not describe the current tracker as ByteTrack.
+Use in this project:
+- The project-owned tracker now associates high-confidence detections first (>=0.5).
+- Low-confidence detections (>=0.1 and <0.5) may recover an unmatched existing track.
+- Low-confidence detections never create new tracks.
+- This is a limited ByteTrack-inspired association strategy, not a full ByteTrack port. The project does not claim to implement ByteTrack's Kalman filter, global assignment, or full track-state logic.
+- No ByteTrack source code was copied.
 
-## Project architecture
+## Implemented pipeline
 
-```text
-Camera Source (Android phone today)
+~~~text
+Android CameraController
         |
         v
-Camera Frame Adapter
+startImageStream (YUV420)
         |
         v
-Person Detector Adapter (EfficientDet-Lite candidate)
+FrameProcessingGate (single in-flight frame, >=150 ms spacing)
+        |
+        v
+rotationForFrame + detectionSize
+        |
+        v
+EfficientDetPersonDetector
+  object_detection / EfficientDet-Lite0
+  background isolate, person-only, score >=0.1, maxDim 640
         |
         v
 Normalized PersonDetection[]
         |
         v
-MultiPersonTracker (temporary Track IDs)
+MultiPersonTracker
+  high-confidence association first
+  low-confidence recovery second
         |
-        +--> Live overlay (next implementation stage)
+        +--> CoverFitTransform-aware live bounding-box overlay
         |
-        +--> Recording remains a separate silent MP4 path
-        |
-        +--> Future manager-confirmed employee mapping and reports
-```
+        +--> temporary session Track IDs only
 
-The camera source is isolated from detection and tracking so future iPhone, IP camera, DVR/NVR, and desktop adapters can be added without rewriting the tracking core. Those sources are not implemented in this Android-first stage.
+Silent MP4 recording remains a separate camera path.
+The image stream is stopped while video recording is active and restarted
+after recording stops, avoiding simultaneous camera-stream contention.
+~~~
 
-## Current implementation in this integration branch
+## Current implementation
 
-- Silent MP4 recording through the existing Android camera controller, saved in the app's private documents directory.
-- Detector-agnostic normalized person detection model.
-- Single-camera greedy IoU association with confidence-ordered detections.
-- One-to-one track assignment per frame.
-- Temporary IDs, short missing-frame retention, stale-track expiry, and monotonic timestamp validation.
-- Regression coverage for zero-overlap detections when the IoU threshold is configured as zero.
-- MIT attribution retained for the adapted tracking approach.
+- Android-first Flutter camera preview, back-camera preference, camera switching, and lifecycle handling.
+- Silent MP4 recording remains independent from the detector; image streaming pauses during video recording and resumes afterward.
+- EfficientDet-Lite0 person-only inference through a project-owned adapter.
+- YUV420 camera stream, orientation compensation, frame throttling, and a 640-pixel maximum detection dimension.
+- Normalized person boxes and a cover-fit/mirror-aware live overlay.
+- ByteTrack-inspired high/low-confidence two-stage IoU association.
+- Temporary per-session track IDs, one-to-one assignment, missing-frame retention, stale-track expiry, and monotonic timestamps.
+- Regression tests for tracking, low-confidence recovery, no low-confidence track creation, high-confidence priority, and frame-gate behavior.
+- Model download is checksum-verified by the upstream package CLI during CI; Apache-2.0 and model NOTICE are retained.
 
 ## Explicitly not implemented or claimed
 
-- Live person detector initialization or camera image-stream inference.
-- Live bounding-box overlay connected to the detector/tracker.
-- Appearance-based or cross-camera re-identification.
+- Full ByteTrack implementation, Kalman filtering, or appearance embeddings.
+- Face recognition or identity verification.
+- Cross-camera re-identification.
 - Verified employee identity mapping.
-- Entry/exit zone events or attendance.
-- Work-activity classification or performance scoring.
-- Physical-device recording, inference, thermal, and battery validation.
-
-## Google Code Wiki
-
-The public Code Wiki service was considered as an architecture-navigation aid. Its repository pages were not accessible from the current connected environment during this review. Therefore, no Code Wiki-generated diagram or answer is treated as inspected evidence. The decisions above are based on the public repository source, package metadata, and license/NOTICE files.
+- Entry/exit zone events, attendance, or payroll integration.
+- Work-activity classification or employee performance scoring.
+- Physical-device inference speed, battery, thermal, and long-duration stability validation.
+- iPhone, desktop, IP camera, DVR/NVR, or CCTV vendor integration.
 
 ## Verification boundary
 
-GitHub Actions is the authoritative verification path for this branch:
-- `flutter analyze`
-- `flutter test --reporter expanded`
-- `flutter build apk --release`
+GitHub Actions runs:
+- flutter pub get
+- model bundling with checksum verification
+- flutter analyze
+- flutter test --reporter expanded
+- flutter build apk --release
 
-A passing CI build proves compile/test status in the runner, not camera behavior on a physical phone.
+A passing CI run verifies the build and automated tests in the runner. It does not establish correct bounding-box alignment or acceptable inference performance on a physical Android phone. Those still require on-device validation.

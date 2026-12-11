@@ -17,7 +17,7 @@ void main() {
 
     test('rejects NaN coordinates', () {
       expect(
-        () => NormalizedRect.fromLTRB(double.nan, 0.1, 0.8, 0.9),
+        () => NormalizedRect.fromLTRB(0.1, 0.1, double.nan, 0.9),
         throwsArgumentError,
       );
     });

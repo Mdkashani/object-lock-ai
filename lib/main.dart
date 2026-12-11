@@ -50,6 +50,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   final EfficientDetPersonDetector _personDetector = EfficientDetPersonDetector();
   final MultiPersonTracker _personTracker = MultiPersonTracker();
   final FrameProcessingGate _frameGate = FrameProcessingGate();
+  final FrameProcessingGate _motionFrameGate = FrameProcessingGate(
+    minimumInterval: Duration(milliseconds: 150),
+  );
   final MotionAnalyzer _motionAnalyzer = MotionAnalyzer();
   final Stopwatch _frameClock = Stopwatch()..start();
 
@@ -93,6 +96,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     }
     _personTracker.reset();
     _motionAnalyzer.reset();
+    _motionFrameGate.reset();
     _lastMotionUiUpdateMs = -1;
     _trackedPeople = const [];
     _detectionImageSize = null;
@@ -264,31 +268,35 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       return;
     }
 
-    try {
-      final lumaPlane = image.planes.first;
-      final motion = _motionAnalyzer.analyze(
-        width: image.width,
-        height: image.height,
-        luma: lumaPlane.bytes,
-        rowStride: lumaPlane.bytesPerRow,
-        pixelStride: lumaPlane.bytesPerPixel ?? 1,
-      );
-      final nowMs = _frameClock.elapsedMilliseconds;
-      if (mounted &&
-          (nowMs - _lastMotionUiUpdateMs >= 250 ||
-              _lastMotionUiUpdateMs < 0)) {
-        _lastMotionUiUpdateMs = nowMs;
-        setState(() {
-          _motionMessage = motion.isGlobalChange
-              ? 'Broad scene change • ${(motion.changedRatio * 100).round()}% of sampled pixels'
-              : motion.isMotion
-                  ? 'Visual motion detected • ${(motion.changedRatio * 100).round()}% changed'
-                  : 'No significant visual motion';
-        });
-      }
-    } catch (error) {
-      if (mounted) {
-        setState(() => _motionMessage = 'Motion analysis unavailable: $error');
+    final nowMs = _frameClock.elapsedMilliseconds;
+    if (_motionFrameGate.tryStart(nowMs)) {
+      try {
+        final lumaPlane = image.planes.first;
+        final motion = _motionAnalyzer.analyze(
+          width: image.width,
+          height: image.height,
+          luma: lumaPlane.bytes,
+          rowStride: lumaPlane.bytesPerRow,
+          pixelStride: lumaPlane.bytesPerPixel ?? 1,
+        );
+        if (mounted &&
+            (nowMs - _lastMotionUiUpdateMs >= 250 ||
+                _lastMotionUiUpdateMs < 0)) {
+          _lastMotionUiUpdateMs = nowMs;
+          setState(() {
+            _motionMessage = motion.isGlobalChange
+                ? 'Broad scene change • ${(motion.changedRatio * 100).round()}% of sampled pixels'
+                : motion.isMotion
+                    ? 'Visual motion detected • ${(motion.changedRatio * 100).round()}% changed'
+                    : 'No significant visual motion';
+          });
+        }
+      } catch (error) {
+        if (mounted) {
+          setState(() => _motionMessage = 'Motion analysis unavailable: $error');
+        }
+      } finally {
+        _motionFrameGate.complete();
       }
     }
 
@@ -386,6 +394,8 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     try {
       await _stopPersonDetectionStream(controller: controller);
       _motionAnalyzer.reset();
+      _motionFrameGate.reset();
+      _lastMotionUiUpdateMs = -1;
       final generation = ++_detectionGeneration;
       _frameGate.reset();
       await controller.startVideoRecording(

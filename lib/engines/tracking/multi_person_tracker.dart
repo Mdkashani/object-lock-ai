@@ -1,0 +1,168 @@
+import '../../core/geometry/normalized_rect.dart';
+
+/// One person detection emitted by any detector backend.
+///
+/// Coordinates are normalized to the camera frame. [confidence] is the
+/// detector's confidence, not an identity confidence.
+class PersonDetection {
+  PersonDetection({
+    required this.box,
+    required this.confidence,
+  }) {
+    if (!confidence.isFinite || confidence < 0 || confidence > 1) {
+      throw ArgumentError.value(confidence, 'confidence', 'Must be in [0, 1].');
+    }
+  }
+
+  final NormalizedRect box;
+  final double confidence;
+}
+
+/// A detection associated with a short-lived, camera-session track ID.
+///
+/// A track ID is not a verified employee identity and must not be persisted
+/// as an employee ID.
+class TrackedPerson {
+  const TrackedPerson({
+    required this.trackId,
+    required this.detection,
+    required this.iou,
+  });
+
+  final int trackId;
+  final PersonDetection detection;
+
+  /// IoU with the previous observation; zero for a newly-created track.
+  final double iou;
+}
+
+class _Track {
+  _Track({
+    required this.id,
+    required this.box,
+    required this.lastSeenMs,
+  });
+
+  final int id;
+  NormalizedRect box;
+  int lastSeenMs;
+}
+
+/// Detector-agnostic, single-camera multi-person tracker based on IoU.
+///
+/// This is a lightweight association baseline adapted from the bounding-box
+/// association approach in stefano-code/MultiPoseEstimation (MIT). It does
+/// not perform appearance-based re-identification or prove real-world
+/// identity. IDs are temporary and reset when this tracker is reset.
+class MultiPersonTracker {
+  MultiPersonTracker({
+    this.minimumIou = 0.25,
+    this.maxTrackAge = const Duration(milliseconds: 1200),
+  }) {
+    if (!minimumIou.isFinite || minimumIou < 0 || minimumIou > 1) {
+      throw ArgumentError.value(minimumIou, 'minimumIou', 'Must be in [0, 1].');
+    }
+    if (maxTrackAge <= Duration.zero) {
+      throw ArgumentError.value(maxTrackAge, 'maxTrackAge', 'Must be positive.');
+    }
+  }
+
+  final double minimumIou;
+  final Duration maxTrackAge;
+  final Map<int, _Track> _tracks = {};
+  int _nextTrackId = 1;
+  int? _lastTimestampMs;
+
+  int get activeTrackCount => _tracks.length;
+
+  /// Associates detections from one frame with existing tracks.
+  ///
+  /// Detections are considered in descending confidence order. Each existing
+  /// track can be assigned at most once per frame. Unmatched detections start
+  /// new tracks; unmatched tracks remain available until [maxTrackAge].
+  List<TrackedPerson> update(
+    List<PersonDetection> detections, {
+    required int timestampMs,
+  }) {
+    if (timestampMs < 0) {
+      throw ArgumentError.value(timestampMs, 'timestampMs', 'Must be non-negative.');
+    }
+    if (_lastTimestampMs != null && timestampMs < _lastTimestampMs!) {
+      throw ArgumentError('Frame timestamps must be monotonic.');
+    }
+    _lastTimestampMs = timestampMs;
+
+    _tracks.removeWhere(
+      (_, track) => timestampMs - track.lastSeenMs > maxTrackAge.inMilliseconds,
+    );
+
+    final indexed = detections.indexed.toList()
+      ..sort((a, b) => b.$2.confidence.compareTo(a.$2.confidence));
+    final unmatchedTrackIds = _tracks.keys.toSet();
+    final output = <(int, TrackedPerson)>[];
+
+    for (final entry in indexed) {
+      final originalIndex = entry.$1;
+      final detection = entry.$2;
+      int? bestTrackId;
+      var bestIou = -1.0;
+
+      for (final trackId in unmatchedTrackIds) {
+        final score = _intersectionOverUnion(detection.box, _tracks[trackId]!.box);
+        if (score > 0 && score >= minimumIou && score > bestIou) {
+          bestIou = score;
+          bestTrackId = trackId;
+        }
+      }
+
+      if (bestTrackId == null) {
+        final id = _nextTrackId++;
+        _tracks[id] = _Track(
+          id: id,
+          box: detection.box,
+          lastSeenMs: timestampMs,
+        );
+        output.add((
+          originalIndex,
+          TrackedPerson(trackId: id, detection: detection, iou: 0),
+        ));
+      } else {
+        unmatchedTrackIds.remove(bestTrackId);
+        final track = _tracks[bestTrackId]!;
+        track
+          ..box = detection.box
+          ..lastSeenMs = timestampMs;
+        output.add((
+          originalIndex,
+          TrackedPerson(
+            trackId: bestTrackId,
+            detection: detection,
+            iou: bestIou,
+          ),
+        ));
+      }
+    }
+
+    output.sort((a, b) => a.$1.compareTo(b.$1));
+    return output.map((entry) => entry.$2).toList(growable: false);
+  }
+
+  void reset() {
+    _tracks.clear();
+    _lastTimestampMs = null;
+    _nextTrackId = 1;
+  }
+
+  double _intersectionOverUnion(NormalizedRect a, NormalizedRect b) {
+    final left = a.left > b.left ? a.left : b.left;
+    final top = a.top > b.top ? a.top : b.top;
+    final right = a.right < b.right ? a.right : b.right;
+    final bottom = a.bottom < b.bottom ? a.bottom : b.bottom;
+    if (right <= left || bottom <= top) return 0;
+
+    final intersection = (right - left) * (bottom - top);
+    final union = a.width * a.height + b.width * b.height - intersection;
+    if (union <= 0) return 0;
+    return intersection / union;
+  }
+}

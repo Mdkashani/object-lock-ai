@@ -67,7 +67,7 @@ class PersonOverlayPainter extends CustomPainter {
       )..layout();
       final labelRect = Rect.fromLTWH(
         rect.left,
-        (rect.top - label.height - 8).clamp(0.0, size.height),
+        (rect.top - label.height - 8).clamp(0.0, size.height).toDouble(),
         label.width + 12,
         label.height + 8,
       );

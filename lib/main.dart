@@ -59,6 +59,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   String? _detectionMessage = 'Preparing on-device person detector…';
   String _motionMessage = 'Motion analysis is initializing.';
   int _detectionGeneration = 0;
+  int _lastMotionUiUpdateMs = -1;
 
   CameraController? _cameraController;
   List<CameraDescription> _cameras = [];
@@ -267,7 +268,11 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         rowStride: lumaPlane.bytesPerRow,
         pixelStride: lumaPlane.bytesPerPixel ?? 1,
       );
-      if (mounted) {
+      final nowMs = _frameClock.elapsedMilliseconds;
+      if (mounted &&
+          (nowMs - _lastMotionUiUpdateMs >= 250 ||
+              _lastMotionUiUpdateMs < 0)) {
+        _lastMotionUiUpdateMs = nowMs;
         setState(() {
           _motionMessage = motion.isGlobalChange
               ? 'Broad scene change • ${(motion.changedRatio * 100).round()}% of sampled pixels'

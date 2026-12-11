@@ -57,10 +57,20 @@ class _Track {
 class MultiPersonTracker {
   MultiPersonTracker({
     this.minimumIou = 0.25,
+    this.highConfidenceThreshold = 0.5,
+    this.lowConfidenceThreshold = 0.1,
     this.maxTrackAge = const Duration(milliseconds: 1200),
   }) {
     if (!minimumIou.isFinite || minimumIou < 0 || minimumIou > 1) {
       throw ArgumentError.value(minimumIou, 'minimumIou', 'Must be in [0, 1].');
+    }
+    if (!highConfidenceThreshold.isFinite ||
+        highConfidenceThreshold < 0 || highConfidenceThreshold > 1) {
+      throw ArgumentError.value(highConfidenceThreshold, 'highConfidenceThreshold', 'Must be in [0, 1].');
+    }
+    if (!lowConfidenceThreshold.isFinite ||
+        lowConfidenceThreshold < 0 || lowConfidenceThreshold > highConfidenceThreshold) {
+      throw ArgumentError.value(lowConfidenceThreshold, 'lowConfidenceThreshold', 'Must be in [0, highConfidenceThreshold].');
     }
     if (maxTrackAge <= Duration.zero) {
       throw ArgumentError.value(maxTrackAge, 'maxTrackAge', 'Must be positive.');
@@ -68,6 +78,8 @@ class MultiPersonTracker {
   }
 
   final double minimumIou;
+  final double highConfidenceThreshold;
+  final double lowConfidenceThreshold;
   final Duration maxTrackAge;
   final Map<int, _Track> _tracks = {};
   int _nextTrackId = 1;
@@ -96,52 +108,74 @@ class MultiPersonTracker {
       (_, track) => timestampMs - track.lastSeenMs > maxTrackAge.inMilliseconds,
     );
 
-    final indexed = detections.indexed.toList()
+    final indexed = detections.indexed.toList();
+    final highConfidence = indexed
+        .where((entry) => entry.$2.confidence >= highConfidenceThreshold)
+        .toList()
       ..sort((a, b) => b.$2.confidence.compareTo(a.$2.confidence));
+    final lowConfidence = indexed
+        .where((entry) =>
+            entry.$2.confidence >= lowConfidenceThreshold &&
+            entry.$2.confidence < highConfidenceThreshold)
+        .toList()
+      ..sort((a, b) => b.$2.confidence.compareTo(a.$2.confidence));
+
     final unmatchedTrackIds = _tracks.keys.toSet();
     final output = <(int, TrackedPerson)>[];
 
-    for (final entry in indexed) {
-      final originalIndex = entry.$1;
-      final detection = entry.$2;
-      int? bestTrackId;
-      var bestIou = -1.0;
+    void associate(
+      List<(int, PersonDetection)> candidates, {
+      required bool createUnmatchedTracks,
+    }) {
+      for (final entry in candidates) {
+        final originalIndex = entry.$1;
+        final detection = entry.$2;
+        int? bestTrackId;
+        var bestIou = -1.0;
 
-      for (final trackId in unmatchedTrackIds) {
-        final score = _intersectionOverUnion(detection.box, _tracks[trackId]!.box);
-        if (score > 0 && score >= minimumIou && score > bestIou) {
-          bestIou = score;
-          bestTrackId = trackId;
+        for (final trackId in unmatchedTrackIds) {
+          final score = _intersectionOverUnion(detection.box, _tracks[trackId]!.box);
+          if (score > 0 && score >= minimumIou && score > bestIou) {
+            bestIou = score;
+            bestTrackId = trackId;
+          }
+        }
+
+        if (bestTrackId == null) {
+          if (!createUnmatchedTracks) continue;
+          final id = _nextTrackId++;
+          _tracks[id] = _Track(
+            id: id,
+            box: detection.box,
+            lastSeenMs: timestampMs,
+          );
+          output.add((
+            originalIndex,
+            TrackedPerson(trackId: id, detection: detection, iou: 0),
+          ));
+        } else {
+          unmatchedTrackIds.remove(bestTrackId);
+          final track = _tracks[bestTrackId]!;
+          track
+            ..box = detection.box
+            ..lastSeenMs = timestampMs;
+          output.add((
+            originalIndex,
+            TrackedPerson(
+              trackId: bestTrackId,
+              detection: detection,
+              iou: bestIou,
+            ),
+          ));
         }
       }
-
-      if (bestTrackId == null) {
-        final id = _nextTrackId++;
-        _tracks[id] = _Track(
-          id: id,
-          box: detection.box,
-          lastSeenMs: timestampMs,
-        );
-        output.add((
-          originalIndex,
-          TrackedPerson(trackId: id, detection: detection, iou: 0),
-        ));
-      } else {
-        unmatchedTrackIds.remove(bestTrackId);
-        final track = _tracks[bestTrackId]!;
-        track
-          ..box = detection.box
-          ..lastSeenMs = timestampMs;
-        output.add((
-          originalIndex,
-          TrackedPerson(
-            trackId: bestTrackId,
-            detection: detection,
-            iou: bestIou,
-          ),
-        ));
-      }
     }
+
+    // ByteTrack-inspired two-stage association: high-confidence detections
+    // establish/update tracks first; low-confidence detections can recover
+    // unmatched tracks but can never create new tracks.
+    associate(highConfidence, createUnmatchedTracks: true);
+    associate(lowConfidence, createUnmatchedTracks: false);
 
     output.sort((a, b) => a.$1.compareTo(b.$1));
     return output.map((entry) => entry.$2).toList(growable: false);

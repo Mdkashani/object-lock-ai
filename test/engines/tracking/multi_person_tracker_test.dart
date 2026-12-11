@@ -102,5 +102,88 @@ void main() {
         throwsArgumentError,
       );
     });
+
+    test('recovers an existing track with a low-confidence detection', () {
+      final tracker = MultiPersonTracker(
+        minimumIou: 0.2,
+        highConfidenceThreshold: 0.6,
+        lowConfidenceThreshold: 0.1,
+      );
+      final first = tracker.update([
+        PersonDetection(box: box(0.1, 0.1, 0.3, 0.5), confidence: 0.95),
+      ], timestampMs: 1000);
+
+      final recovered = tracker.update([
+        PersonDetection(box: box(0.11, 0.1, 0.31, 0.5), confidence: 0.35),
+      ], timestampMs: 1100);
+
+      expect(first.single.trackId, 1);
+      expect(recovered.single.trackId, 1);
+      expect(recovered.single.detection.confidence, 0.35);
+    });
+
+    test('does not create a new track from low-confidence detections', () {
+      final tracker = MultiPersonTracker(
+        highConfidenceThreshold: 0.6,
+        lowConfidenceThreshold: 0.1,
+      );
+
+      final result = tracker.update([
+        PersonDetection(box: box(0.1, 0.1, 0.3, 0.5), confidence: 0.35),
+      ], timestampMs: 1000);
+
+      expect(result, isEmpty);
+      expect(tracker.activeTrackCount, 0);
+    });
+
+    test('matches high-confidence detections before low-confidence recovery', () {
+      final tracker = MultiPersonTracker(
+        minimumIou: 0.2,
+        highConfidenceThreshold: 0.6,
+        lowConfidenceThreshold: 0.1,
+      );
+      tracker.update([
+        PersonDetection(box: box(0.1, 0.1, 0.3, 0.5), confidence: 0.95),
+      ], timestampMs: 1000);
+
+      final result = tracker.update([
+        PersonDetection(box: box(0.11, 0.1, 0.31, 0.5), confidence: 0.9),
+        PersonDetection(box: box(0.12, 0.1, 0.32, 0.5), confidence: 0.3),
+      ], timestampMs: 1100);
+
+      expect(result, hasLength(1));
+      expect(result.single.trackId, 1);
+      expect(result.single.detection.confidence, 0.9);
+      expect(tracker.activeTrackCount, 1);
+    });
+
+    test('recovers a low-confidence detection after a temporary empty frame', () {
+      final tracker = MultiPersonTracker(
+        minimumIou: 0.2,
+        highConfidenceThreshold: 0.6,
+        lowConfidenceThreshold: 0.1,
+      );
+      final first = tracker.update([
+        PersonDetection(box: box(0.1, 0.1, 0.3, 0.5), confidence: 0.95),
+      ], timestampMs: 1000);
+      expect(tracker.update([], timestampMs: 1100), isEmpty);
+
+      final recovered = tracker.update([
+        PersonDetection(box: box(0.12, 0.1, 0.32, 0.5), confidence: 0.3),
+      ], timestampMs: 1200);
+
+      expect(first.single.trackId, 1);
+      expect(recovered.single.trackId, 1);
+    });
+
+    test('rejects inverted high and low confidence thresholds', () {
+      expect(
+        () => MultiPersonTracker(
+          highConfidenceThreshold: 0.2,
+          lowConfidenceThreshold: 0.3,
+        ),
+        throwsArgumentError,
+      );
+    });
   });
 }

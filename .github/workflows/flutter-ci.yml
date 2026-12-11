@@ -35,6 +35,8 @@ jobs:
         run: python3 tool/ensure_android_permissions.py
       - name: Resolve dependencies
         run: flutter pub get
+      - name: Bundle EfficientDet-Lite0 model
+        run: dart run object_detection:download_models --models efficientdet_lite0.tflite --no-pubspec
       - name: Static analysis
         run: flutter analyze
       - name: Unit tests

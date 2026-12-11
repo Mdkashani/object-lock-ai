@@ -1,0 +1,66 @@
+import 'package:camera/camera.dart';
+import 'package:object_detection/object_detection.dart';
+
+import '../../core/geometry/normalized_rect.dart';
+import '../../engines/tracking/multi_person_tracker.dart';
+
+/// Project-owned boundary around the EfficientDet-Lite0 implementation.
+///
+/// Only person detections cross this boundary; the tracker and UI remain
+/// independent of the third-party detector's concrete result types.
+class EfficientDetPersonDetector {
+  ObjectDetector? _detector;
+
+  bool get isReady => _detector?.isReady ?? false;
+
+  Future<void> initialize() async {
+    if (_detector != null) {
+      throw StateError('Person detector has already been initialized.');
+    }
+    _detector = await ObjectDetector.create(
+      model: ObjectDetectionModel.efficientDetLite0,
+      useCompiledModel: false,
+    );
+  }
+
+  Future<List<PersonDetection>> detect(
+    CameraImage image, {
+    CameraFrameRotation? rotation,
+  }) async {
+    final detector = _detector;
+    if (detector == null || !detector.isReady) {
+      throw StateError('Person detector is not initialized.');
+    }
+
+    final objects = await detector.detectFromCameraImage(
+      image,
+      rotation: rotation,
+      maxDim: 640,
+      options: const ObjectDetectorOptions(
+        scoreThreshold: 0.1,
+        maxResults: 30,
+        categoryAllowlist: ['person'],
+      ),
+    );
+
+    return objects.map((object) {
+      final size = object.originalSize;
+      final box = object.boundingBox;
+      return PersonDetection(
+        box: NormalizedRect.fromLTRB(
+          box.topLeft.x / size.width,
+          box.topLeft.y / size.height,
+          box.bottomRight.x / size.width,
+          box.bottomRight.y / size.height,
+        ),
+        confidence: object.score,
+      );
+    }).toList(growable: false);
+  }
+
+  Future<void> dispose() async {
+    final detector = _detector;
+    _detector = null;
+    await detector?.dispose();
+  }
+}

@@ -2,7 +2,19 @@
 class NormalizedRect {
   NormalizedRect._(this.left, this.top, this.right, this.bottom);
 
-  factory NormalizedRect.fromLTRB(double left, double top, double right, double bottom) {
+  factory NormalizedRect.fromLTRB(
+    double left,
+    double top,
+    double right,
+    double bottom,
+  ) {
+    if (!left.isFinite ||
+        !top.isFinite ||
+        !right.isFinite ||
+        !bottom.isFinite) {
+      throw ArgumentError('Rectangle coordinates must be finite.');
+    }
+
     final l = left.clamp(0.0, 1.0).toDouble();
     final t = top.clamp(0.0, 1.0).toDouble();
     final r = right.clamp(0.0, 1.0).toDouble();

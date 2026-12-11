@@ -156,5 +156,34 @@ void main() {
       expect(result.single.detection.confidence, 0.9);
       expect(tracker.activeTrackCount, 1);
     });
+
+    test('recovers a low-confidence detection after a temporary empty frame', () {
+      final tracker = MultiPersonTracker(
+        minimumIou: 0.2,
+        highConfidenceThreshold: 0.6,
+        lowConfidenceThreshold: 0.1,
+      );
+      final first = tracker.update([
+        PersonDetection(box: box(0.1, 0.1, 0.3, 0.5), confidence: 0.95),
+      ], timestampMs: 1000);
+      expect(tracker.update([], timestampMs: 1100), isEmpty);
+
+      final recovered = tracker.update([
+        PersonDetection(box: box(0.12, 0.1, 0.32, 0.5), confidence: 0.3),
+      ], timestampMs: 1200);
+
+      expect(first.single.trackId, 1);
+      expect(recovered.single.trackId, 1);
+    });
+
+    test('rejects inverted high and low confidence thresholds', () {
+      expect(
+        () => MultiPersonTracker(
+          highConfidenceThreshold: 0.2,
+          lowConfidenceThreshold: 0.3,
+        ),
+        throwsArgumentError,
+      );
+    });
   });
 }

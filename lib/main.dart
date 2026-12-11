@@ -223,10 +223,12 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       if (!mounted) return;
       setState(() => _videoMessage = 'Could not save video: $error');
     } finally {
-      if (mounted) setState(() {
-        _isVideoBusy = false;
-        _isVideoRecording = false;
-      });
+      if (mounted) {
+        setState(() {
+          _isVideoBusy = false;
+          _isVideoRecording = false;
+        });
+      }
     }
   }
 

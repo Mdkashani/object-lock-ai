@@ -141,8 +141,11 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         _cameraState = const CameraSessionState.ready();
       });
       await _ensurePersonDetector();
-      if (!mounted || generation != _cameraGeneration ||
-          !identical(candidate, _cameraController)) return;
+      if (!mounted ||
+          generation != _cameraGeneration ||
+          !identical(candidate, _cameraController)) {
+        return;
+      }
       await _startPersonDetectionStream();
     } on CameraException catch (error) {
       if (candidate != null) {

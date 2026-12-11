@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
 import 'engines/detection/efficientdet_person_detector.dart';
+import 'engines/motion/motion_analyzer.dart';
 import 'engines/tracking/multi_person_tracker.dart';
 import 'features/live_camera/camera_session_state.dart';
 import 'features/live_camera/frame_processing_gate.dart';
@@ -49,12 +50,14 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   final EfficientDetPersonDetector _personDetector = EfficientDetPersonDetector();
   final MultiPersonTracker _personTracker = MultiPersonTracker();
   final FrameProcessingGate _frameGate = FrameProcessingGate();
+  final MotionAnalyzer _motionAnalyzer = MotionAnalyzer();
   final Stopwatch _frameClock = Stopwatch()..start();
 
   Future<void>? _processingFrame;
   List<TrackedPerson> _trackedPeople = const [];
   Size? _detectionImageSize;
   String? _detectionMessage = 'Preparing on-device person detector…';
+  String _motionMessage = 'Motion analysis is initializing.';
   int _detectionGeneration = 0;
 
   CameraController? _cameraController;
@@ -236,25 +239,59 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     final generation = ++_detectionGeneration;
     try {
       await controller.startImageStream((image) {
-        final timestampMs = _frameClock.elapsedMilliseconds;
-        if (!_frameGate.tryStart(timestampMs)) return;
-        final processing = _processPersonFrame(
-          image,
-          controller,
-          generation,
-        );
-        _processingFrame = processing;
-        unawaited(processing.whenComplete(() {
-          _frameGate.complete();
-          if (identical(_processingFrame, processing)) {
-            _processingFrame = null;
-          }
-        }));
+        _handleCameraFrame(image, controller, generation);
       });
     } catch (error) {
       if (!mounted || generation != _detectionGeneration) return;
       setState(() => _detectionMessage = 'Camera image stream failed: $error');
     }
+  }
+
+  void _handleCameraFrame(
+    CameraImage image,
+    CameraController controller,
+    int generation,
+  ) {
+    if (generation != _detectionGeneration ||
+        !identical(controller, _cameraController) ||
+        image.planes.isEmpty) {
+      return;
+    }
+
+    try {
+      final lumaPlane = image.planes.first;
+      final motion = _motionAnalyzer.analyze(
+        width: image.width,
+        height: image.height,
+        luma: lumaPlane.bytes,
+        rowStride: lumaPlane.bytesPerRow,
+        pixelStride: lumaPlane.bytesPerPixel ?? 1,
+      );
+      if (mounted) {
+        setState(() {
+          _motionMessage = motion.isGlobalChange
+              ? 'Broad scene change • ${(motion.changedRatio * 100).round()}% of sampled pixels'
+              : motion.isMotion
+                  ? 'Visual motion detected • ${(motion.changedRatio * 100).round()}% changed'
+                  : 'No significant visual motion';
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() => _motionMessage = 'Motion analysis unavailable: $error');
+      }
+    }
+
+    final timestampMs = _frameClock.elapsedMilliseconds;
+    if (!_frameGate.tryStart(timestampMs)) return;
+    final processing = _processPersonFrame(image, controller, generation);
+    _processingFrame = processing;
+    unawaited(processing.whenComplete(() {
+      _frameGate.complete();
+      if (identical(_processingFrame, processing)) {
+        _processingFrame = null;
+      }
+    }));
   }
 
   Future<void> _stopPersonDetectionStream({
@@ -338,7 +375,14 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     });
     try {
       await _stopPersonDetectionStream(controller: controller);
-      await controller.startVideoRecording();
+      _motionAnalyzer.reset();
+      final generation = ++_detectionGeneration;
+      _frameGate.reset();
+      await controller.startVideoRecording(
+        onAvailable: (image) {
+          _handleCameraFrame(image, controller, generation);
+        },
+      );
       if (!mounted) return;
       setState(() {
         _isVideoRecording = true;
@@ -361,6 +405,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     setState(() => _isVideoBusy = true);
     try {
       final temporaryFile = await controller.stopVideoRecording();
+      await _stopPersonDetectionStream(controller: controller);
       final directory = await getApplicationDocumentsDirectory();
       final videoDirectory = Directory('${directory.path}/recordings/videos');
       await videoDirectory.create(recursive: true);
@@ -617,7 +662,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        _detectionMessage ?? 'On-device person detection is initializing.',
+                        '${_detectionMessage ?? 'On-device person detection is initializing.'}\n$_motionMessage',
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ),

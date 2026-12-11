@@ -19,7 +19,8 @@ Offline-first Android application for detecting and tracking selected non-person
 - Touch-to-select object and automatic target selection.
 - Real visual tracking, last-known bounding-box rendering, and target reacquisition.
 - Automatic framing and zoom control.
-- Video recording and synchronized audio/video capture.
+- Manual silent MP4 video recording from the live camera, saved locally in the app documents directory (new implementation; hardware verification pending).
+- Synchronized audio/video capture.
 - Custom model import, dataset preparation, and model training.
 
 The live camera screen currently displays a preview only; it does not claim to detect or track objects.

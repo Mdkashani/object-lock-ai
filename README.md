@@ -12,7 +12,8 @@ Android-first, offline-first camera analysis application. The current developmen
 - Project-owned multi-person tracker with high-confidence association first and low-confidence recovery second.
 - Low-confidence detections can recover an existing track but cannot create a new track.
 - Temporary per-session Track IDs, one-to-one assignment, short missing-frame retention, stale-track expiry, and monotonic timestamp validation.
-- Silent MP4 video recording from the live camera. The detector image stream pauses while video recording is active and resumes afterward.
+- Silent MP4 video recording with the camera's `startVideoRecording(onAvailable:)` callback delivering frames during recording. EfficientDet-Lite0 person detection and luma motion analysis continue while the MP4 is being written.
+- Motion analysis samples the Y/luma plane, compensates for uniform brightness shifts, and distinguishes localized motion from broad scene changes. Frame inference is limited to one in-flight frame with a 150 ms minimum interval; motion status UI updates are throttled.
 - Manual microphone recording is a separate, explicit opt-in feature, OFF by default, stored locally, and not synchronized with video.
 - Camera lifecycle states cover initialization, permission denial, unavailable hardware, retry, pause, and resume.
 
@@ -52,7 +53,8 @@ Camera Source -> Frame Gate -> Rotation / Frame Adapter
              -> EfficientDet-Lite0 -> Normalized Detections
              -> Multi-Person Tracker -> Live Overlay
 
-Camera Controller -> Silent MP4 Recording (paused inference stream)
+Camera Controller -> Silent MP4 Recording + onAvailable frame callback
+             -> Luma Motion Analyzer + bounded EfficientDet-Lite0 inference
 ~~~
 
 See docs/THIRD_PARTY_INTEGRATION.md for repository review, licensing decisions, compatibility notes, permission provenance, and integration boundaries.
@@ -62,6 +64,8 @@ See docs/THIRD_PARTY_INTEGRATION.md for repository review, licensing decisions, 
 - Video recording is silent; the camera controller is created with enableAudio: false.
 - Video recording is OFF until the user explicitly presses Start.
 - The active state is visibly indicated and can be stopped explicitly.
+- During recording, camera frames are delivered through the official `startVideoRecording(onAvailable:)` callback for motion and person analysis; the separate `startImageStream` is not started concurrently.
+- Motion percentages and broad-scene-change indicators describe visual changes only; they do not prove that a person is working.
 - Videos remain in the app's private local documents directory; this prototype does not upload them.
 - Microphone recording is separate, OFF by default, requires explicit user action and Android permission, and is not synchronized to video.
 - Workplace deployment must use clear notice, documented authorization, access controls, retention limits, and applicable law.

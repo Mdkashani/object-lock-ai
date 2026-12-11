@@ -342,7 +342,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         border: Border.all(color: const Color(0xFF343A60)),
       ),
       alignment: Alignment.center,
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(16),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [

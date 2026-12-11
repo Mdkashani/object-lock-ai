@@ -90,6 +90,78 @@ void main() {
       expect(result.isGlobalChange, isTrue);
     });
 
+    test('detects motion affecting more than half of the sampled image', () {
+      final analyzer = MotionAnalyzer();
+      final baseline = Uint8List(100);
+      for (var i = 0; i < baseline.length; i++) {
+        baseline[i] = 30 + (i % 7) * 5;
+      }
+      analyzer.analyze(width: 10, height: 10, luma: baseline, rowStride: 10);
+      final changed = Uint8List.fromList(baseline);
+      for (var i = 0; i < 70; i++) {
+        changed[i] = (changed[i] + 80).clamp(0, 255);
+      }
+      final result = analyzer.analyze(
+        width: 10,
+        height: 10,
+        luma: changed,
+        rowStride: 10,
+      );
+      expect(result.isMotion, isTrue);
+      expect(result.changedRatio, greaterThan(0.5));
+      expect(result.isGlobalChange, isFalse);
+    });
+
+    test('reports a synthetic camera pan as a broad scene change', () {
+      final analyzer = MotionAnalyzer();
+      const width = 16;
+      const height = 16;
+      final baseline = Uint8List(width * height);
+      for (var y = 0; y < height; y++) {
+        for (var x = 0; x < width; x++) {
+          baseline[y * width + x] = ((x * 17 + y * 29) % 220) + 10;
+        }
+      }
+      analyzer.analyze(
+        width: width,
+        height: height,
+        luma: baseline,
+        rowStride: width,
+      );
+      final panned = Uint8List(width * height);
+      for (var y = 0; y < height; y++) {
+        for (var x = 0; x < width; x++) {
+          panned[y * width + x] =
+              baseline[y * width + ((x + 1) % width)];
+        }
+      }
+      final result = analyzer.analyze(
+        width: width,
+        height: height,
+        luma: panned,
+        rowStride: width,
+      );
+      expect(result.isMotion, isTrue);
+      expect(result.isGlobalChange, isTrue);
+    });
+
+    test('does not report low-amplitude luma noise as motion', () {
+      final analyzer = MotionAnalyzer();
+      final baseline = Uint8List(100)..fillRange(0, 100, 100);
+      analyzer.analyze(width: 10, height: 10, luma: baseline, rowStride: 10);
+      final noisy = Uint8List(100);
+      for (var i = 0; i < noisy.length; i++) {
+        noisy[i] = 96 + (i % 9);
+      }
+      final result = analyzer.analyze(
+        width: 10,
+        height: 10,
+        luma: noisy,
+        rowStride: 10,
+      );
+      expect(result.isMotion, isFalse);
+    });
+
     test('supports padded rows and pixel stride', () {
       final analyzer = MotionAnalyzer();
       final baseline = Uint8List(28);

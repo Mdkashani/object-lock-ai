@@ -47,7 +47,11 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   int _cameraGeneration = 0;
 
   bool _isRecording = false;
+  bool _isVideoRecording = false;
+  bool _isVideoBusy = false;
   bool _isBusy = false;
+  String? _lastVideoPath;
+  String? _videoMessage;
   String? _lastRecordingPath;
   String? _message;
 
@@ -141,6 +145,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   }
 
   Future<void> _suspendCamera() async {
+    if (_isVideoRecording) await _stopVideoRecording();
     ++_cameraGeneration;
     final controller = _cameraController;
     _cameraController = null;
@@ -167,8 +172,66 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     }
   }
 
+  Future<void> _startVideoRecording() async {
+    final controller = _cameraController;
+    if (_isVideoBusy || _isVideoRecording || controller == null ||
+        !controller.value.isInitialized || controller.value.isRecordingVideo) {
+      return;
+    }
+    setState(() {
+      _isVideoBusy = true;
+      _videoMessage = null;
+    });
+    try {
+      await controller.startVideoRecording();
+      if (!mounted) return;
+      setState(() {
+        _isVideoRecording = true;
+        _videoMessage = 'Video recording is active. No microphone audio is captured.';
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _videoMessage = 'Could not start video: $error');
+    } finally {
+      if (mounted) setState(() => _isVideoBusy = false);
+    }
+  }
+
+  Future<void> _stopVideoRecording() async {
+    final controller = _cameraController;
+    if (_isVideoBusy || !_isVideoRecording || controller == null) return;
+    setState(() => _isVideoBusy = true);
+    try {
+      final temporaryFile = await controller.stopVideoRecording();
+      final directory = await getApplicationDocumentsDirectory();
+      final videoDirectory = Directory('${directory.path}/recordings/videos');
+      await videoDirectory.create(recursive: true);
+      final destination = '${videoDirectory.path}/object-lock-${DateTime.now().millisecondsSinceEpoch}.mp4';
+      final savedFile = await File(temporaryFile.path).copy(destination);
+      try {
+        await File(temporaryFile.path).delete();
+      } on FileSystemException {
+        // The camera plugin may already have moved or removed its cache file.
+      }
+      if (!mounted) return;
+      setState(() {
+        _isVideoRecording = false;
+        _lastVideoPath = savedFile.path;
+        _videoMessage = 'Video saved locally as MP4.';
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _videoMessage = 'Could not save video: $error');
+    } finally {
+      if (mounted) setState(() {
+        _isVideoBusy = false;
+        _isVideoRecording = false;
+      });
+    }
+  }
+
   Future<void> _switchCamera() async {
-    if (_cameras.length < 2 || !_cameraState.isReady) return;
+    if (_cameras.length < 2 || !_cameraState.isReady || _isVideoRecording) return;
     final nextIndex = (_activeCameraIndex + 1) % _cameras.length;
     await _initializeCamera(requestedIndex: nextIndex);
   }
@@ -379,6 +442,58 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                       ),
                     ),
                   ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.videocam,
+                              color: _isVideoRecording ? Colors.redAccent : null,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                _isVideoRecording
+                                    ? 'VIDEO RECORDING ACTIVE'
+                                    : 'VIDEO RECORDING OFF',
+                                style: const TextStyle(fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                            if (_isVideoRecording)
+                              const Text('● REC', style: TextStyle(color: Colors.redAccent)),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        const Text('Records silent MP4 video from the live camera and saves it locally.'),
+                        const SizedBox(height: 10),
+                        FilledButton.icon(
+                          onPressed: _isVideoBusy || !_cameraState.isReady
+                              ? null
+                              : (_isVideoRecording ? _stopVideoRecording : _startVideoRecording),
+                          icon: Icon(_isVideoRecording ? Icons.stop : Icons.fiber_manual_record),
+                          label: Text(_isVideoRecording ? 'Stop video recording' : 'Start video recording'),
+                        ),
+                        if (_isVideoBusy) const LinearProgressIndicator(),
+                        if (_videoMessage != null) ...[
+                          const SizedBox(height: 8),
+                          Text(_videoMessage!, textAlign: TextAlign.center),
+                        ],
+                        if (_lastVideoPath != null) ...[
+                          const SizedBox(height: 6),
+                          const Text('Latest saved MP4:'),
+                          SelectableText(_lastVideoPath!, textAlign: TextAlign.center),
+                        ],
+                      ],
+                    ),
+                  ),
                 ),
               ),
               Flexible(

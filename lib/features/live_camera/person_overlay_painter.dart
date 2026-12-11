@@ -1,0 +1,88 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_litert/flutter_litert.dart';
+
+import '../../engines/tracking/multi_person_tracker.dart';
+
+/// Paints normalized tracked-person boxes over the camera's cover-fitted view.
+class PersonOverlayPainter extends CustomPainter {
+  const PersonOverlayPainter({
+    required this.people,
+    required this.imageSize,
+    this.mirror = false,
+  });
+
+  final List<TrackedPerson> people;
+  final Size imageSize;
+  final bool mirror;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (people.isEmpty || imageSize.width <= 0 || imageSize.height <= 0) {
+      return;
+    }
+
+    final transform = CoverFitTransform.cover(
+      sourceWidth: imageSize.width,
+      sourceHeight: imageSize.height,
+      viewWidth: size.width,
+      viewHeight: size.height,
+      mirror: mirror,
+    );
+    final boxPaint = Paint()
+      ..color = const Color(0xFF20C6C1)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.5;
+    final labelBackground = Paint()
+      ..color = const Color(0xDD090B20)
+      ..style = PaintingStyle.fill;
+
+    canvas.save();
+    canvas.clipRect(Offset.zero & size);
+    for (final person in people) {
+      final box = person.detection.box;
+      final topLeft = transform.map(
+        box.left * imageSize.width,
+        box.top * imageSize.height,
+      );
+      final bottomRight = transform.map(
+        box.right * imageSize.width,
+        box.bottom * imageSize.height,
+      );
+      final rect = Rect.fromPoints(topLeft, bottomRight);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, const Radius.circular(8)),
+        boxPaint,
+      );
+
+      final label = TextPainter(
+        text: TextSpan(
+          text: 'ID ${person.trackId}  ${(person.detection.confidence * 100).round()}%',
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      final labelRect = Rect.fromLTWH(
+        rect.left,
+        (rect.top - label.height - 8).clamp(0.0, size.height),
+        label.width + 12,
+        label.height + 8,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(labelRect, const Radius.circular(5)),
+        labelBackground,
+      );
+      label.paint(canvas, labelRect.topLeft + const Offset(6, 4));
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant PersonOverlayPainter oldDelegate) =>
+      oldDelegate.people != people ||
+      oldDelegate.imageSize != imageSize ||
+      oldDelegate.mirror != mirror;
+}

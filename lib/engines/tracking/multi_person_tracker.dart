@@ -109,7 +109,7 @@ class MultiPersonTracker {
 
       for (final trackId in unmatchedTrackIds) {
         final score = _intersectionOverUnion(detection.box, _tracks[trackId]!.box);
-        if (score >= minimumIou && score > bestIou) {
+        if (score > 0 && score >= minimumIou && score > bestIou) {
           bestIou = score;
           bestTrackId = trackId;
         }

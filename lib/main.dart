@@ -51,7 +51,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   final MultiPersonTracker _personTracker = MultiPersonTracker();
   final FrameProcessingGate _frameGate = FrameProcessingGate();
   final FrameProcessingGate _motionFrameGate = FrameProcessingGate(
-    minimumInterval: Duration(milliseconds: 150),
+    minimumInterval: const Duration(milliseconds: 150),
   );
   final MotionAnalyzer _motionAnalyzer = MotionAnalyzer();
   final Stopwatch _frameClock = Stopwatch()..start();

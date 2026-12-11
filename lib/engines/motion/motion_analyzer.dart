@@ -60,7 +60,7 @@ class MotionAnalyzer {
       throw ArgumentError('Invalid luma plane dimensions or strides.');
     }
 
-    final step = math.max(1, (math.max(width, height) / maximumDimension).ceil());
+    final step = math.max(1, (math.max(width, height) / maximumDimension).ceil()).toInt();
     final samples = <int>[];
     for (var y = 0; y < height; y += step) {
       final rowOffset = y * rowStride;

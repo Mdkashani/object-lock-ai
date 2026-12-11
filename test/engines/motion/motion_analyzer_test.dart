@@ -118,7 +118,7 @@ void main() {
       final baseline = Uint8List(width * height);
       for (var y = 0; y < height; y++) {
         for (var x = 0; x < width; x++) {
-          baseline[y * width + x] = ((x * 17 + y * 29) % 220) + 10;
+          baseline[y * width + x] = ((x * 47 + y * 29) % 220) + 10;
         }
       }
       analyzer.analyze(

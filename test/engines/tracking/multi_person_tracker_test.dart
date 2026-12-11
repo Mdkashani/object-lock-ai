@@ -1,0 +1,93 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:object_lock_ai/core/geometry/normalized_rect.dart';
+import 'package:object_lock_ai/engines/tracking/multi_person_tracker.dart';
+
+void main() {
+  NormalizedRect box(double left, double top, double right, double bottom) =>
+      NormalizedRect.fromLTRB(left, top, right, bottom);
+
+  group('MultiPersonTracker', () {
+    test('assigns stable temporary IDs to detections across adjacent frames', () {
+      final tracker = MultiPersonTracker(
+        minimumIou: 0.3,
+        maxTrackAge: const Duration(seconds: 2),
+      );
+
+      final first = tracker.update([
+        PersonDetection(box: box(0.1, 0.1, 0.3, 0.5), confidence: 0.95),
+      ], timestampMs: 1000);
+      final second = tracker.update([
+        PersonDetection(box: box(0.11, 0.1, 0.31, 0.5), confidence: 0.92),
+      ], timestampMs: 1100);
+
+      expect(first.single.trackId, 1);
+      expect(second.single.trackId, 1);
+    });
+
+    test('creates distinct IDs for multiple people in one frame', () {
+      final tracker = MultiPersonTracker();
+      final result = tracker.update([
+        PersonDetection(box: box(0.05, 0.1, 0.2, 0.6), confidence: 0.95),
+        PersonDetection(box: box(0.7, 0.1, 0.9, 0.6), confidence: 0.90),
+      ], timestampMs: 1000);
+
+      expect(result.map((person) => person.trackId).toSet(), {1, 2});
+    });
+
+    test('does not reuse a track for two detections in the same frame', () {
+      final tracker = MultiPersonTracker(minimumIou: 0.1);
+      tracker.update([
+        PersonDetection(box: box(0.1, 0.1, 0.4, 0.6), confidence: 0.95),
+      ], timestampMs: 1000);
+
+      final result = tracker.update([
+        PersonDetection(box: box(0.11, 0.1, 0.41, 0.6), confidence: 0.95),
+        PersonDetection(box: box(0.12, 0.1, 0.42, 0.6), confidence: 0.80),
+      ], timestampMs: 1100);
+
+      expect(result.map((person) => person.trackId).toSet().length, 2);
+    });
+
+    test('keeps unmatched tracks temporarily but does not emit them as detections', () {
+      final tracker = MultiPersonTracker(
+        maxTrackAge: const Duration(seconds: 2),
+      );
+      tracker.update([
+        PersonDetection(box: box(0.1, 0.1, 0.3, 0.5), confidence: 0.95),
+      ], timestampMs: 1000);
+
+      expect(tracker.update([], timestampMs: 1500), isEmpty);
+      expect(tracker.activeTrackCount, 1);
+    });
+
+    test('expires stale tracks and never reuses their IDs', () {
+      final tracker = MultiPersonTracker(
+        maxTrackAge: const Duration(milliseconds: 500),
+      );
+      tracker.update([
+        PersonDetection(box: box(0.1, 0.1, 0.3, 0.5), confidence: 0.95),
+      ], timestampMs: 1000);
+
+      final result = tracker.update([
+        PersonDetection(box: box(0.1, 0.1, 0.3, 0.5), confidence: 0.95),
+      ], timestampMs: 1600);
+
+      expect(result.single.trackId, 2);
+    });
+
+    test('handles empty frames before any track exists', () {
+      final tracker = MultiPersonTracker();
+      expect(tracker.update([], timestampMs: 1000), isEmpty);
+      expect(tracker.activeTrackCount, 0);
+    });
+
+    test('rejects timestamps that move backwards', () {
+      final tracker = MultiPersonTracker();
+      tracker.update([], timestampMs: 1000);
+      expect(
+        () => tracker.update([], timestampMs: 999),
+        throwsArgumentError,
+      );
+    });
+  });
+}

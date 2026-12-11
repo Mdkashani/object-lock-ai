@@ -5,65 +5,82 @@ Android-first, offline-first camera analysis application. The current developmen
 ## Current implementation
 
 - Flutter Android application with live camera preview, back-camera preference, and front/back switching when available.
-- Camera audio is disabled in the video pipeline.
-- Manual silent MP4 video recording from the live camera; completed files are copied to the app's private documents directory under `recordings/videos/`.
+- On-device EfficientDet-Lite0 person detection from the live YUV420 camera stream.
+- Detector runs through the object_detection package's background isolate; camera-frame conversion, orientation compensation, and downscaling are performed off the UI thread.
+- Live bounding-box overlay uses the detector's post-rotation coordinate space and cover-fit mapping, including front-camera mirroring.
+- Frame processing is bounded to one in-flight frame with a minimum 150 ms interval.
+- Project-owned multi-person tracker with high-confidence association first and low-confidence recovery second.
+- Low-confidence detections can recover an existing track but cannot create a new track.
+- Temporary per-session Track IDs, one-to-one assignment, short missing-frame retention, stale-track expiry, and monotonic timestamp validation.
+- Silent MP4 video recording from the live camera. The detector image stream pauses while video recording is active and resumes afterward.
 - Manual microphone recording is a separate, explicit opt-in feature, OFF by default, stored locally, and not synchronized with video.
 - Camera lifecycle states cover initialization, permission denial, unavailable hardware, retry, pause, and resume.
-- Normalized geometry primitives and a detector-agnostic multi-person IoU tracker.
-- Temporary per-session Track IDs, one-to-one assignment, short missing-frame retention, stale-track expiry, and monotonic timestamp validation.
-- Automated tests cover geometry, target state, camera session state, multi-person tracking, and initial recording controls.
+
+## Model setup
+
+The EfficientDet-Lite0 model is not committed to the repository. CI downloads it with the package's checksum-verifying tool before analysis and APK build:
+
+~~~bash
+flutter pub get
+dart run object_detection:download_models --models efficientdet_lite0.tflite --no-pubspec
+~~~
+
+The model is approximately 13.8 MB. The Apache-2.0 package license and MediaPipe/COCO model attribution are retained in third_party/licenses/.
+
+## Tracking design
+
+The tracker combines:
+- The detector-independent IoU association foundation adapted from MultiPoseEstimation (MIT).
+- A limited ByteTrack-inspired two-stage association: high-confidence detections first, then low-confidence recovery for unmatched existing tracks.
+
+This is not a full ByteTrack implementation. It does not include Kalman filtering, appearance embeddings, or cross-camera identity matching. A Track ID is temporary and is not an employee identity.
 
 ## Not implemented yet
 
-- Live person detector/model inference connected to the camera image stream.
-- Live bounding-box overlay connected to detector and tracker results.
+- Face recognition or identity verification.
+- Cross-camera re-identification.
 - Employee identity/name mapping (must be manager-confirmed; a Track ID is not an employee identity).
-- Appearance-based re-identification after long occlusion or camera exit.
 - Verified entry/exit zone events and attendance reporting.
 - Work-activity classification and employee performance reports.
 - Automatic framing/zoom, custom model import, dataset preparation, and model training.
 - iPhone, desktop, IP camera, DVR/NVR, or CCTV vendor integration.
 
-## Architecture direction
+## Architecture
 
-```text
-Camera Source -> Frame Adapter -> Person Detector -> Multi-Person Tracker
-                                             |                |
-                                             v                v
-                                        Detection       Temporary Track IDs
-                                             \                /
-                                              -> Live Overlay
+~~~text
+Camera Source -> Frame Gate -> Rotation / Frame Adapter
+             -> EfficientDet-Lite0 -> Normalized Detections
+             -> Multi-Person Tracker -> Live Overlay
 
-Camera Controller -> Silent MP4 Recording (independent of detection)
-```
+Camera Controller -> Silent MP4 Recording (paused inference stream)
+~~~
 
-The detection engine will be detector-agnostic. The preferred next detector candidate is EfficientDet-Lite0 through the Apache-2.0 `object_detection` package, subject to model bundling, APK-size, orientation, and physical-device performance verification. The tracker remains project-owned Dart code.
-
-See [docs/THIRD_PARTY_INTEGRATION.md](docs/THIRD_PARTY_INTEGRATION.md) for repository review, licensing decisions, compatibility notes, and integration boundaries.
+See docs/THIRD_PARTY_INTEGRATION.md for repository review, licensing decisions, compatibility notes, permission provenance, and integration boundaries.
 
 ## Recording and privacy
 
-- Video recording is silent; the camera controller is created with `enableAudio: false`.
+- Video recording is silent; the camera controller is created with enableAudio: false.
 - Video recording is OFF until the user explicitly presses Start.
 - The active state is visibly indicated and can be stopped explicitly.
 - Videos remain in the app's private local documents directory; this prototype does not upload them.
 - Microphone recording is separate, OFF by default, requires explicit user action and Android permission, and is not synchronized to video.
-- Workplace deployment must use clear notice, documented authorization, access controls, retention limits, and applicable law. The intended store-camera workflow remains silent-video only unless separately reviewed and authorized.
+- Workplace deployment must use clear notice, documented authorization, access controls, retention limits, and applicable law.
 - Automated performance indicators must not independently trigger wage deductions or employment decisions; manager review and an opportunity to correct inaccurate records are required.
 
 ## Development and CI
 
 GitHub Actions generates the Android platform scaffold and runs:
 
-```bash
+~~~bash
 flutter pub get
+dart run object_detection:download_models --models efficientdet_lite0.tflite --no-pubspec
 flutter analyze
 flutter test --reporter expanded
 flutter build apk --release
-```
+~~~
 
 The release APK is uploaded as a GitHub Actions artifact when the full workflow passes. The Android scaffold is currently generated during CI rather than committed as a complete platform directory.
 
-## Current status
+## Physical-device validation still required
 
-The app has camera-preview and silent-video-recording code, plus a separately tested tracking foundation. The detector is not yet connected to live camera frames. A successful CI run is necessary but not sufficient: recording, preview, inference speed, battery/thermal behavior, and camera lifecycle still require testing on the target Android phone.
+The app's detector and overlay are connected in code, but a successful CI run is not proof of correct operation on a phone. Validate camera orientation, preview/box alignment, front-camera mirroring, camera switching, video record/resume behavior, inference latency, APK size, battery/thermal behavior, and long-duration stability on the target Android device.

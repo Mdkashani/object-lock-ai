@@ -240,7 +240,12 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    unawaited(_suspendCamera());
+    ++_cameraGeneration;
+    final controller = _cameraController;
+    _cameraController = null;
+    if (controller != null) {
+      unawaited(controller.dispose());
+    }
     unawaited(_disposeRecorder());
     super.dispose();
   }

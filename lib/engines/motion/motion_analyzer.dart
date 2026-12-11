@@ -134,12 +134,11 @@ class MotionAnalysisResult {
     required this.sampleCount,
   });
 
-  const MotionAnalysisResult.baseline(int sampleCount)
+  const MotionAnalysisResult.baseline(this.sampleCount)
       : isMotion = false,
         isGlobalChange = false,
         changedRatio = 0,
-        averageDifference = 0,
-        sampleCount = sampleCount;
+        averageDifference = 0;
 
   final bool isMotion;
   final bool isGlobalChange;

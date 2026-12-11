@@ -8,5 +8,8 @@ void main() {
     expect(find.text('Microphone recording is off'), findsOneWidget);
     expect(find.text('Start recording'), findsOneWidget);
     expect(find.text('Stop recording'), findsNothing);
+    expect(find.text('VIDEO RECORDING OFF'), findsOneWidget);
+    expect(find.text('Start video recording'), findsOneWidget);
+    expect(find.text('Stop video recording'), findsNothing);
   });
 }

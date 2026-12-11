@@ -300,15 +300,15 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         image,
         rotation: rotation,
       );
-      final tracked = _personTracker.update(
-        detections,
-        timestampMs: _frameClock.elapsedMilliseconds,
-      );
       if (!mounted ||
           generation != _detectionGeneration ||
           !identical(controller, _cameraController)) {
         return;
       }
+      final tracked = _personTracker.update(
+        detections,
+        timestampMs: _frameClock.elapsedMilliseconds,
+      );
       setState(() {
         _trackedPeople = tracked;
         _detectionImageSize = imageSize;
@@ -332,12 +332,12 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         !controller.value.isInitialized || controller.value.isRecordingVideo) {
       return;
     }
-    await _stopPersonDetectionStream(controller: controller);
     setState(() {
       _isVideoBusy = true;
       _videoMessage = null;
     });
     try {
+      await _stopPersonDetectionStream(controller: controller);
       await controller.startVideoRecording();
       if (!mounted) return;
       setState(() {

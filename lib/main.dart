@@ -92,6 +92,8 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       await previous.dispose();
     }
     _personTracker.reset();
+    _motionAnalyzer.reset();
+    _lastMotionUiUpdateMs = -1;
     _trackedPeople = const [];
     _detectionImageSize = null;
     if (!mounted || generation != _cameraGeneration) return;

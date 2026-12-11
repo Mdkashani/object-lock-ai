@@ -92,26 +92,26 @@ void main() {
 
     test('supports padded rows and pixel stride', () {
       final analyzer = MotionAnalyzer();
-      final baseline = Uint8List(24);
-      final changed = Uint8List(24);
+      final baseline = Uint8List(28);
+      final changed = Uint8List(28);
       for (var y = 0; y < 4; y++) {
         for (var x = 0; x < 4; x++) {
-          baseline[y * 6 + x * 2] = 30;
-          changed[y * 6 + x * 2] = x < 2 ? 30 : 220;
+          baseline[y * 7 + x * 2] = 30;
+          changed[y * 7 + x * 2] = x < 2 ? 30 : 220;
         }
       }
       analyzer.analyze(
         width: 4,
         height: 4,
         luma: baseline,
-        rowStride: 6,
+        rowStride: 7,
         pixelStride: 2,
       );
       final result = analyzer.analyze(
         width: 4,
         height: 4,
         luma: changed,
-        rowStride: 6,
+        rowStride: 7,
         pixelStride: 2,
       );
       expect(result.isMotion, isTrue);

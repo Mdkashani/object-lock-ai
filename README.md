@@ -2,19 +2,29 @@
 
 Offline-first Android application for detecting and tracking selected non-person objects through the phone camera.
 
-## Current prototype scope
+## Current implementation
 
-- Flutter Android application; phone camera is the first image source.
-- On-device processing; no video upload or cloud inference.
-- General object detection followed by manual target selection.
-- Single-stream tracking with explicit tracking/lost/reacquisition states.
-- Preserve the last known target box when detection is lost.
-- Reacquisition is proposed to the user and requires confirmation.
-- Custom model import is planned as a later phase.
+- Flutter Android application; the phone camera is the first image source.
+- Live camera preview with back-camera preference and front/back switching when available.
+- Camera permission is declared in the Android manifest; the camera plugin requests runtime permission.
+- Camera resources are released while the app is inactive and reinitialized on resume.
+- Camera initialization, permission denial, unavailable hardware, retry, and error states are represented explicitly.
+- Camera preview runs with camera audio disabled.
+- Manual microphone recording remains OFF by default, starts only after an explicit user action, and is stored locally.
+- Geometry primitives and the target tracking lifecycle state machine have unit tests.
 
-## Microphone recording
+## Not implemented yet
 
-Microphone recording is available for the user's explicitly started personal-device test session:
+- Object detection model and on-device inference.
+- Touch-to-select object and automatic target selection.
+- Real visual tracking, last-known bounding-box rendering, and target reacquisition.
+- Automatic framing and zoom control.
+- Video recording and synchronized audio/video capture.
+- Custom model import, dataset preparation, and model training.
+
+The live camera screen currently displays a preview only; it does not claim to detect or track objects.
+
+## Microphone recording and privacy
 
 - Recording is OFF by default and never starts automatically.
 - The user must press Start and grant Android microphone permission.
@@ -25,19 +35,17 @@ Microphone recording is available for the user's explicitly started personal-dev
 
 ## Development
 
-After generating the Android scaffold, apply the microphone permission and build:
+The CI workflow generates the Android platform scaffold, declares camera and microphone permissions, and then runs:
 
 ```bash
-flutter create --platforms=android --project-name object_lock_ai .
-python3 tool/ensure_android_permissions.py
 flutter pub get
 flutter analyze
 flutter test
 flutter build apk --release
 ```
 
-GitHub Actions runs the same checks and uploads the release APK as a workflow artifact.
+GitHub Actions uploads the release APK as a workflow artifact. The Android scaffold is currently generated during CI rather than committed as a complete platform directory.
 
-## Project status
+## Current status
 
-Foundation and testable tracking primitives are in place. Camera preview, object detection, and visual tracking are not implemented yet.
+The app has a working camera-preview implementation in code, but hardware behavior still requires installation and verification on a physical Android phone. Detection and tracking remain future implementation stages.

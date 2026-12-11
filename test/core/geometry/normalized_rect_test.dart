@@ -15,6 +15,20 @@ void main() {
       expect(() => NormalizedRect.fromLTRB(0.5, 0.2, 0.5, 0.8), throwsArgumentError);
     });
 
+    test('rejects NaN coordinates', () {
+      expect(
+        () => NormalizedRect.fromLTRB(double.nan, 0.1, 0.8, 0.9),
+        throwsArgumentError,
+      );
+    });
+
+    test('rejects infinite coordinates', () {
+      expect(
+        () => NormalizedRect.fromLTRB(0.1, 0.1, double.infinity, 0.9),
+        throwsArgumentError,
+      );
+    });
+
     test('exposes center and dimensions', () {
       final rect = NormalizedRect.fromLTRB(0.2, 0.3, 0.8, 0.9);
       expect(rect.width, closeTo(0.6, 1e-9));

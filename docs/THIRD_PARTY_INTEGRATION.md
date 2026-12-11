@@ -111,15 +111,14 @@ MultiPersonTracker
         |
         +--> temporary session Track IDs only
 
-Silent MP4 recording remains a separate camera path.
-The image stream is stopped while video recording is active and restarted
-after recording stops, avoiding simultaneous camera-stream contention.
+Silent MP4 recording remains a separate camera path. During recording, the official camera plugin `startVideoRecording(onAvailable:)` callback supplies frames to the same bounded detector pipeline; a second `startImageStream` is not started concurrently.
+The luma motion analyzer runs on the Y plane with median brightness-offset compensation. Person inference remains bounded by the existing 150 ms single-in-flight frame gate.
 ~~~
 
 ## Current implementation
 
 - Android-first Flutter camera preview, back-camera preference, camera switching, and lifecycle handling.
-- Silent MP4 recording remains independent from the detector; image streaming pauses during video recording and resumes afterward.
+- Silent MP4 recording remains independent from the detector. During recording, `startVideoRecording(onAvailable:)` supplies frames for motion analysis and bounded person inference; the separate image stream is not run concurrently.
 - EfficientDet-Lite0 person-only inference through a project-owned adapter.
 - YUV420 camera stream, orientation compensation, frame throttling, and a 640-pixel maximum detection dimension.
 - Normalized person boxes and a cover-fit/mirror-aware live overlay.
@@ -136,7 +135,7 @@ after recording stops, avoiding simultaneous camera-stream contention.
 - Verified employee identity mapping.
 - Entry/exit zone events, attendance, or payroll integration.
 - Work-activity classification or employee performance scoring.
-- Physical-device inference speed, battery, thermal, and long-duration stability validation.
+- Physical-device callback delivery during MP4 recording, inference speed, motion sensitivity, false-positive rate, battery, thermal, and long-duration stability validation.
 - iPhone, desktop, IP camera, DVR/NVR, or CCTV vendor integration.
 
 ## Verification boundary

@@ -53,7 +53,7 @@ class MotionAnalyzer {
   }) {
     if (width <= 0 ||
         height <= 0 ||
-        rowStride < width * pixelStride ||
+        rowStride < (width - 1) * pixelStride + 1 ||
         pixelStride <= 0 ||
         luma.isEmpty ||
         (height - 1) * rowStride + (width - 1) * pixelStride >= luma.length) {

@@ -80,6 +80,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   bool _isSuspending = false;
   Future<void>? _videoOperation;
   Future<void>? _audioOperation;
+  bool _resumeVideoAfterLifecycle = false;
+  bool _resumeRequested = false;
+  bool _resumeInProgress = false;
   String? _lastVideoPath;
   String? _videoMessage;
   String? _lastRecordingPath;
@@ -199,6 +202,10 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       if (pendingVideoOperation != null) await pendingVideoOperation;
       final pendingAudioOperation = _audioOperation;
       if (pendingAudioOperation != null) await pendingAudioOperation;
+
+      // Preserve only an actively recording video session. On resume it is
+      // finalized as one file and continued in a new MP4 segment.
+      _resumeVideoAfterLifecycle = _isVideoRecording;
       if (_isRecording) await _stopRecording();
       if (_isVideoRecording) {
         await _stopVideoRecording(resumeDetection: false);
@@ -219,15 +226,40 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       }
     } finally {
       _isSuspending = false;
+      if (_resumeRequested && mounted) {
+        _resumeRequested = false;
+        unawaited(_resumeAfterLifecycle());
+      }
+    }
+  }
+
+  Future<void> _resumeAfterLifecycle() async {
+    if (!mounted || _resumeInProgress) return;
+    if (_isSuspending) {
+      _resumeRequested = true;
+      return;
+    }
+    _resumeInProgress = true;
+    try {
+      if (_cameraController == null) {
+        await _initializeCamera();
+      }
+      if (!mounted || !_cameraState.isReady) return;
+      if (_resumeVideoAfterLifecycle && _mode == CameraMode.record) {
+        _resumeVideoAfterLifecycle = false;
+        await _startVideoRecording();
+      } else {
+        _resumeVideoAfterLifecycle = false;
+      }
+    } finally {
+      _resumeInProgress = false;
     }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      if (_cameraController == null) {
-        unawaited(_initializeCamera());
-      }
+      unawaited(_resumeAfterLifecycle());
     } else if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {

@@ -37,6 +37,8 @@ class ObjectLockApp extends StatelessWidget {
       );
 }
 
+enum CameraMode { live, record }
+
 class CameraHomeScreen extends StatefulWidget {
   const CameraHomeScreen({super.key});
 
@@ -70,14 +72,19 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   int _activeCameraIndex = 0;
   int _cameraGeneration = 0;
 
+  CameraMode _mode = CameraMode.live;
   bool _isRecording = false;
   bool _isVideoRecording = false;
   bool _isVideoBusy = false;
   bool _isBusy = false;
+  bool _isSuspending = false;
+  Future<void>? _videoOperation;
   String? _lastVideoPath;
   String? _videoMessage;
   String? _lastRecordingPath;
   String? _message;
+
+  bool get _modeLocked => _isBusy || _isVideoBusy || _isRecording || _isVideoRecording;
 
   @override
   void initState() {
@@ -184,6 +191,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   }
 
   Future<void> _suspendCamera() async {
+    _isSuspending = true;
+    final pendingVideoOperation = _videoOperation;
+    if (pendingVideoOperation != null) await pendingVideoOperation;
     if (_isVideoRecording) {
       await _stopVideoRecording(resumeDetection: false);
     }
@@ -201,6 +211,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         _detectionImageSize = null;
       });
     }
+    _isSuspending = false;
   }
 
   @override
@@ -382,11 +393,14 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   }
 
   Future<void> _startVideoRecording() async {
+    if (_mode != CameraMode.record || _isRecording || _isBusy || _isSuspending) return;
     final controller = _cameraController;
     if (_isVideoBusy || _isVideoRecording || controller == null ||
         !controller.value.isInitialized || controller.value.isRecordingVideo) {
       return;
     }
+    final operation = Completer<void>();
+    _videoOperation = operation.future;
     setState(() {
       _isVideoBusy = true;
       _videoMessage = null;
@@ -414,14 +428,18 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     } finally {
       if (mounted) {
         setState(() => _isVideoBusy = false);
-        if (!_isVideoRecording) unawaited(_startPersonDetectionStream());
+        if (!_isVideoRecording && !_isSuspending) unawaited(_startPersonDetectionStream());
       }
+      operation.complete();
+      if (identical(_videoOperation, operation.future)) _videoOperation = null;
     }
   }
 
   Future<void> _stopVideoRecording({bool resumeDetection = true}) async {
     final controller = _cameraController;
     if (_isVideoBusy || !_isVideoRecording || controller == null) return;
+    final operation = Completer<void>();
+    _videoOperation = operation.future;
     setState(() => _isVideoBusy = true);
     try {
       final temporaryFile = await controller.stopVideoRecording();
@@ -451,19 +469,21 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
           _isVideoBusy = false;
           _isVideoRecording = false;
         });
-        if (resumeDetection) unawaited(_startPersonDetectionStream());
+        if (resumeDetection && !_isSuspending) unawaited(_startPersonDetectionStream());
       }
+      operation.complete();
+      if (identical(_videoOperation, operation.future)) _videoOperation = null;
     }
   }
 
   Future<void> _switchCamera() async {
-    if (_cameras.length < 2 || !_cameraState.isReady || _isVideoRecording) return;
+    if (_cameras.length < 2 || !_cameraState.isReady || _isVideoRecording || _isVideoBusy || _videoOperation != null) return;
     final nextIndex = (_activeCameraIndex + 1) % _cameras.length;
     await _initializeCamera(requestedIndex: nextIndex);
   }
 
   Future<void> _startRecording() async {
-    if (_isBusy || _isRecording) return;
+    if (_mode != CameraMode.live || _isVideoRecording || _isVideoBusy || _isBusy || _isRecording || _isSuspending) return;
     setState(() {
       _isBusy = true;
       _message = null;
@@ -691,9 +711,34 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
+                child: Row(
+                  children: [
+                    const Text('MODE'),
+                    const SizedBox(width: 12),
+                    ChoiceChip(
+                      label: const Text('LIVE'),
+                      selected: _mode == CameraMode.live,
+                      onSelected: _modeLocked
+                          ? null
+                          : (_) => setState(() => _mode = CameraMode.live),
+                    ),
+                    const SizedBox(width: 8),
+                    ChoiceChip(
+                      label: const Text('RECORD'),
+                      selected: _mode == CameraMode.record,
+                      onSelected: _modeLocked
+                          ? null
+                          : (_) => setState(() => _mode = CameraMode.record),
+                    ),
+                  ],
+                ),
+              ),
+              if (_mode == CameraMode.record)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -741,9 +786,10 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                   ),
                 ),
               ),
-              Flexible(
-                flex: 4,
-                child: SingleChildScrollView(
+              if (_mode == CameraMode.live)
+                Flexible(
+                  flex: 4,
+                  child: SingleChildScrollView(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
                   child: Card(
                     child: Padding(

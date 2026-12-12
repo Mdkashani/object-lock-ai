@@ -10,13 +10,14 @@ import '../../engines/tracking/multi_person_tracker.dart';
 /// Only person detections cross this boundary; the tracker and UI remain
 /// independent of the third-party detector's concrete result types.
 class EfficientDetPersonDetector {
-  late final AsyncResource<ObjectDetector> _resource = AsyncResource<ObjectDetector>(
-        create: () => ObjectDetector.create(
-          model: ObjectDetectionModel.efficientDetLite0,
-          useCompiledModel: false,
-        ),
-        dispose: (detector) => detector.dispose(),
-      );
+  late final AsyncResource<ObjectDetector> _resource =
+      AsyncResource<ObjectDetector>(
+    create: () => ObjectDetector.create(
+      model: ObjectDetectionModel.efficientDetLite0,
+      useCompiledModel: false,
+    ),
+    dispose: (detector) => detector.dispose(),
+  );
 
   bool get isReady => _resource.value?.isReady ?? false;
 

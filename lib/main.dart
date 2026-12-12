@@ -37,6 +37,8 @@ class ObjectLockApp extends StatelessWidget {
       );
 }
 
+enum CameraMode { live, record }
+
 class CameraHomeScreen extends StatefulWidget {
   const CameraHomeScreen({super.key});
 
@@ -70,6 +72,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   int _activeCameraIndex = 0;
   int _cameraGeneration = 0;
 
+  CameraMode _mode = CameraMode.live;
   bool _isRecording = false;
   bool _isVideoRecording = false;
   bool _isVideoBusy = false;
@@ -78,6 +81,8 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   String? _videoMessage;
   String? _lastRecordingPath;
   String? _message;
+
+  bool get _modeLocked => _isBusy || _isVideoBusy || _isRecording || _isVideoRecording;
 
   @override
   void initState() {
@@ -382,6 +387,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   }
 
   Future<void> _startVideoRecording() async {
+    if (_mode != CameraMode.record || _isRecording || _isBusy) return;
     final controller = _cameraController;
     if (_isVideoBusy || _isVideoRecording || controller == null ||
         !controller.value.isInitialized || controller.value.isRecordingVideo) {
@@ -463,7 +469,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   }
 
   Future<void> _startRecording() async {
-    if (_isBusy || _isRecording) return;
+    if (_mode != CameraMode.live || _isVideoRecording || _isVideoBusy || _isBusy || _isRecording) return;
     setState(() {
       _isBusy = true;
       _message = null;
@@ -691,9 +697,34 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
+                child: Row(
+                  children: [
+                    const Text('MODE'),
+                    const SizedBox(width: 12),
+                    ChoiceChip(
+                      label: const Text('LIVE'),
+                      selected: _mode == CameraMode.live,
+                      onSelected: _modeLocked
+                          ? null
+                          : (_) => setState(() => _mode = CameraMode.live),
+                    ),
+                    const SizedBox(width: 8),
+                    ChoiceChip(
+                      label: const Text('RECORD'),
+                      selected: _mode == CameraMode.record,
+                      onSelected: _modeLocked
+                          ? null
+                          : (_) => setState(() => _mode = CameraMode.record),
+                    ),
+                  ],
+                ),
+              ),
+              if (_mode == CameraMode.record)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -741,9 +772,10 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                   ),
                 ),
               ),
-              Flexible(
-                flex: 4,
-                child: SingleChildScrollView(
+              if (_mode == CameraMode.live)
+                Flexible(
+                  flex: 4,
+                  child: SingleChildScrollView(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
                   child: Card(
                     child: Padding(

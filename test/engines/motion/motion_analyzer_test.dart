@@ -177,7 +177,8 @@ void main() {
         rowStride: width,
       );
       expect(result.isMotion, isTrue);
-      expect(result.isGlobalChange, isTrue);
+      expect(result.isGlobalChange, isFalse);
+      expect(result.isCameraMotion, isTrue);
     });
 
     test('does not report low-amplitude luma noise as motion', () {

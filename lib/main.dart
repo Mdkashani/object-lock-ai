@@ -541,6 +541,13 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
 
   Future<void> _disposeCameraResources(CameraController? controller) async {
     await _stopPersonDetectionStream(controller: controller);
+    if (controller?.value.isRecordingVideo ?? false) {
+      try {
+        await controller!.stopVideoRecording();
+      } catch (_) {
+        // The camera plugin may already have stopped during teardown.
+      }
+    }
     await controller?.dispose();
     await _personDetector.dispose();
   }

@@ -206,9 +206,38 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       // Preserve only an actively recording video session. On resume it is
       // finalized as one file and continued in a new MP4 segment.
       _resumeVideoAfterLifecycle = _isVideoRecording;
-      if (_isRecording) await _stopRecording();
+      if (_isRecording) {
+        await _stopRecording();
+        if (_isRecording) {
+          // Make a second best-effort stop before the app loses foreground access.
+          try {
+            final path = await _recorder.stop();
+            _isRecording = false;
+            if (path != null) _lastRecordingPath = path;
+            if (mounted) {
+              setState(() => _message =
+                  'Microphone recording stopped during app suspension.');
+            }
+          } catch (error) {
+            _isRecording = false;
+            if (mounted) {
+              setState(() => _message =
+                  'Microphone stop failed during suspension: $error');
+            }
+          }
+        }
+      }
       if (_isVideoRecording) {
         await _stopVideoRecording(resumeDetection: false);
+        if (_isVideoRecording) {
+          // Do not claim a failed segment can be resumed as a valid MP4.
+          _resumeVideoAfterLifecycle = false;
+          _isVideoRecording = false;
+          if (mounted) {
+            setState(() => _videoMessage =
+                'Video finalization failed; this segment may be incomplete.');
+          }
+        }
       }
       final controller = _cameraController;
       await _stopPersonDetectionStream(controller: controller);

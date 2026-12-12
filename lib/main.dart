@@ -77,6 +77,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   bool _isVideoRecording = false;
   bool _isVideoBusy = false;
   bool _isBusy = false;
+  Future<void>? _videoOperation;
   String? _lastVideoPath;
   String? _videoMessage;
   String? _lastRecordingPath;
@@ -189,6 +190,11 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   }
 
   Future<void> _suspendCamera() async {
+    // Wait for an in-flight start/stop before touching the camera controller.
+    final pendingVideoOperation = _videoOperation;
+    if (pendingVideoOperation != null) {
+      await pendingVideoOperation;
+    }
     if (_isVideoRecording) {
       await _stopVideoRecording(resumeDetection: false);
     }
@@ -393,6 +399,8 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         !controller.value.isInitialized || controller.value.isRecordingVideo) {
       return;
     }
+    final operation = Completer<void>();
+    _videoOperation = operation.future;
     setState(() {
       _isVideoBusy = true;
       _videoMessage = null;
@@ -422,12 +430,18 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         setState(() => _isVideoBusy = false);
         if (!_isVideoRecording) unawaited(_startPersonDetectionStream());
       }
+      operation.complete();
+      if (identical(_videoOperation, operation.future)) {
+        _videoOperation = null;
+      }
     }
   }
 
   Future<void> _stopVideoRecording({bool resumeDetection = true}) async {
     final controller = _cameraController;
     if (_isVideoBusy || !_isVideoRecording || controller == null) return;
+    final operation = Completer<void>();
+    _videoOperation = operation.future;
     setState(() => _isVideoBusy = true);
     try {
       final temporaryFile = await controller.stopVideoRecording();
@@ -459,11 +473,19 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         });
         if (resumeDetection) unawaited(_startPersonDetectionStream());
       }
+      operation.complete();
+      if (identical(_videoOperation, operation.future)) {
+        _videoOperation = null;
+      }
     }
   }
 
   Future<void> _switchCamera() async {
-    if (_cameras.length < 2 || !_cameraState.isReady || _isVideoRecording) return;
+    if (_cameras.length < 2 ||
+        !_cameraState.isReady ||
+        _isVideoRecording ||
+        _isVideoBusy ||
+        _videoOperation != null) return;
     final nextIndex = (_activeCameraIndex + 1) % _cameras.length;
     await _initializeCamera(requestedIndex: nextIndex);
   }

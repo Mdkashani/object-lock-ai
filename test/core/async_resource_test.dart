@@ -65,3 +65,5 @@ void main() {
     });
   });
 }
+
+// Intentionally test-only: implementation is absent on this branch.

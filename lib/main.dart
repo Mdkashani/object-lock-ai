@@ -483,6 +483,8 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     setState(() => _isVideoBusy = true);
     try {
       final temporaryFile = await controller.stopVideoRecording();
+      // The camera has stopped recording even if later file persistence fails.
+      if (mounted) setState(() => _isVideoRecording = false);
       await _stopPersonDetectionStream(controller: controller);
       final directory = await getApplicationDocumentsDirectory();
       final videoDirectory = Directory('${directory.path}/recordings/videos');
@@ -507,9 +509,10 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       if (mounted) {
         setState(() {
           _isVideoBusy = false;
-          _isVideoRecording = false;
         });
-        if (resumeDetection && !_isSuspending) unawaited(_startPersonDetectionStream());
+        if (resumeDetection && !_isSuspending && !_isVideoRecording) {
+          unawaited(_startPersonDetectionStream());
+        }
       }
       operation.complete();
       if (identical(_videoOperation, operation.future)) _videoOperation = null;

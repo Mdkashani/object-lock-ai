@@ -213,9 +213,11 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      if (_cameraController == null) {
-        unawaited(_initializeCamera());
-      }
+      unawaited(_cameraOperations.run(() async {
+        if (mounted && _cameraController == null) {
+          await _initializeCameraNow();
+        }
+      }));
     } else if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
@@ -470,9 +472,14 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   }
 
   Future<void> _switchCamera() async {
-    if (_cameras.length < 2 || !_cameraState.isReady || _isVideoRecording || _isVideoBusy) return;
+    if (_cameras.length < 2 || !_cameraState.isReady) return;
     final nextIndex = (_activeCameraIndex + 1) % _cameras.length;
-    await _initializeCamera(requestedIndex: nextIndex);
+    await _cameraOperations.run(() async {
+      if (!mounted || !_cameraState.isReady || _isVideoRecording || _isVideoBusy) {
+        return;
+      }
+      await _initializeCameraNow(requestedIndex: nextIndex);
+    });
   }
 
   Future<void> _startRecording() async {

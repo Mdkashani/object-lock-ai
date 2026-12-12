@@ -79,6 +79,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   bool _isBusy = false;
   bool _isSuspending = false;
   Future<void>? _videoOperation;
+  Future<void>? _audioOperation;
   String? _lastVideoPath;
   String? _videoMessage;
   String? _lastRecordingPath;
@@ -194,6 +195,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     _isSuspending = true;
     final pendingVideoOperation = _videoOperation;
     if (pendingVideoOperation != null) await pendingVideoOperation;
+    final pendingAudioOperation = _audioOperation;
+    if (pendingAudioOperation != null) await pendingAudioOperation;
+    if (_isRecording) await _stopRecording();
     if (_isVideoRecording) {
       await _stopVideoRecording(resumeDetection: false);
     }
@@ -484,6 +488,8 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
 
   Future<void> _startRecording() async {
     if (_mode != CameraMode.live || _isVideoRecording || _isVideoBusy || _isBusy || _isRecording || _isSuspending) return;
+    final operation = Completer<void>();
+    _audioOperation = operation.future;
     setState(() {
       _isBusy = true;
       _message = null;
@@ -517,11 +523,15 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       setState(() => _message = 'Could not start recording: $error');
     } finally {
       if (mounted) setState(() => _isBusy = false);
+      operation.complete();
+      if (identical(_audioOperation, operation.future)) _audioOperation = null;
     }
   }
 
   Future<void> _stopRecording() async {
     if (_isBusy || !_isRecording) return;
+    final operation = Completer<void>();
+    _audioOperation = operation.future;
     setState(() => _isBusy = true);
     try {
       final path = await _recorder.stop();
@@ -538,6 +548,8 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       setState(() => _message = 'Could not stop recording: $error');
     } finally {
       if (mounted) setState(() => _isBusy = false);
+      operation.complete();
+      if (identical(_audioOperation, operation.future)) _audioOperation = null;
     }
   }
 

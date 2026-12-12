@@ -54,7 +54,9 @@ void main() {
       var disposeCount = 0;
       final resource = AsyncResource<int>(
         create: () async => ++createCount,
-        dispose: (_) async => disposeCount++,
+        dispose: (_) async {
+          disposeCount++;
+        },
       );
 
       expect(await resource.acquire(), 1);

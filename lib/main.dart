@@ -192,30 +192,34 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   }
 
   Future<void> _suspendCamera() async {
+    if (_isSuspending) return;
     _isSuspending = true;
-    final pendingVideoOperation = _videoOperation;
-    if (pendingVideoOperation != null) await pendingVideoOperation;
-    final pendingAudioOperation = _audioOperation;
-    if (pendingAudioOperation != null) await pendingAudioOperation;
-    if (_isRecording) await _stopRecording();
-    if (_isVideoRecording) {
-      await _stopVideoRecording(resumeDetection: false);
+    try {
+      final pendingVideoOperation = _videoOperation;
+      if (pendingVideoOperation != null) await pendingVideoOperation;
+      final pendingAudioOperation = _audioOperation;
+      if (pendingAudioOperation != null) await pendingAudioOperation;
+      if (_isRecording) await _stopRecording();
+      if (_isVideoRecording) {
+        await _stopVideoRecording(resumeDetection: false);
+      }
+      final controller = _cameraController;
+      await _stopPersonDetectionStream(controller: controller);
+      ++_cameraGeneration;
+      _cameraController = null;
+      if (controller != null) {
+        await controller.dispose();
+      }
+      if (mounted) {
+        setState(() {
+          _cameraState = const CameraSessionState.idle();
+          _trackedPeople = const [];
+          _detectionImageSize = null;
+        });
+      }
+    } finally {
+      _isSuspending = false;
     }
-    final controller = _cameraController;
-    await _stopPersonDetectionStream(controller: controller);
-    ++_cameraGeneration;
-    _cameraController = null;
-    if (controller != null) {
-      await controller.dispose();
-    }
-    if (mounted) {
-      setState(() {
-        _cameraState = const CameraSessionState.idle();
-        _trackedPeople = const [];
-        _detectionImageSize = null;
-      });
-    }
-    _isSuspending = false;
   }
 
   @override

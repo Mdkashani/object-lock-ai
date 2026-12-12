@@ -13,6 +13,7 @@ import 'engines/detection/efficientdet_person_detector.dart';
 import 'engines/motion/motion_analyzer.dart';
 import 'engines/tracking/multi_person_tracker.dart';
 import 'features/live_camera/camera_session_state.dart';
+import 'features/live_camera/camera_operation_queue.dart';
 import 'features/live_camera/frame_processing_gate.dart';
 import 'features/live_camera/person_overlay_painter.dart';
 
@@ -47,6 +48,7 @@ class CameraHomeScreen extends StatefulWidget {
 class _CameraHomeScreenState extends State<CameraHomeScreen>
     with WidgetsBindingObserver {
   final AudioRecorder _recorder = AudioRecorder();
+  final CameraOperationQueue _cameraOperations = CameraOperationQueue();
   final EfficientDetPersonDetector _personDetector = EfficientDetPersonDetector();
   final MultiPersonTracker _personTracker = MultiPersonTracker();
   final FrameProcessingGate _frameGate = FrameProcessingGate();
@@ -86,7 +88,10 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     unawaited(_initializeCamera());
   }
 
-  Future<void> _initializeCamera({int? requestedIndex}) async {
+  Future<void> _initializeCamera({int? requestedIndex}) =>
+      _cameraOperations.run(() => _initializeCameraNow(requestedIndex: requestedIndex));
+
+  Future<void> _initializeCameraNow({int? requestedIndex}) async {
     final generation = ++_cameraGeneration;
     final previous = _cameraController;
     _cameraController = null;
@@ -183,9 +188,11 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     }
   }
 
-  Future<void> _suspendCamera() async {
+  Future<void> _suspendCamera() => _cameraOperations.run(_suspendCameraNow);
+
+  Future<void> _suspendCameraNow() async {
     if (_isVideoRecording) {
-      await _stopVideoRecording(resumeDetection: false);
+      await _stopVideoRecordingNow(resumeDetection: false);
     }
     final controller = _cameraController;
     await _stopPersonDetectionStream(controller: controller);
@@ -381,7 +388,10 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     }
   }
 
-  Future<void> _startVideoRecording() async {
+  Future<void> _startVideoRecording() =>
+      _cameraOperations.run(_startVideoRecordingNow);
+
+  Future<void> _startVideoRecordingNow() async {
     final controller = _cameraController;
     if (_isVideoBusy || _isVideoRecording || controller == null ||
         !controller.value.isInitialized || controller.value.isRecordingVideo) {
@@ -414,12 +424,15 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     } finally {
       if (mounted) {
         setState(() => _isVideoBusy = false);
-        if (!_isVideoRecording) unawaited(_startPersonDetectionStream());
+        if (!_isVideoRecording) await _startPersonDetectionStream();
       }
     }
   }
 
-  Future<void> _stopVideoRecording({bool resumeDetection = true}) async {
+  Future<void> _stopVideoRecording({bool resumeDetection = true}) =>
+      _cameraOperations.run(() => _stopVideoRecordingNow(resumeDetection: resumeDetection));
+
+  Future<void> _stopVideoRecordingNow({bool resumeDetection = true}) async {
     final controller = _cameraController;
     if (_isVideoBusy || !_isVideoRecording || controller == null) return;
     setState(() => _isVideoBusy = true);
@@ -451,13 +464,13 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
           _isVideoBusy = false;
           _isVideoRecording = false;
         });
-        if (resumeDetection) unawaited(_startPersonDetectionStream());
+        if (resumeDetection) await _startPersonDetectionStream();
       }
     }
   }
 
   Future<void> _switchCamera() async {
-    if (_cameras.length < 2 || !_cameraState.isReady || _isVideoRecording) return;
+    if (_cameras.length < 2 || !_cameraState.isReady || _isVideoRecording || _isVideoBusy) return;
     final nextIndex = (_activeCameraIndex + 1) % _cameras.length;
     await _initializeCamera(requestedIndex: nextIndex);
   }
@@ -538,7 +551,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     ++_cameraGeneration;
     final controller = _cameraController;
     _cameraController = null;
-    unawaited(_disposeCameraResources(controller));
+    unawaited(_cameraOperations.run(() => _disposeCameraResources(controller)));
     unawaited(_disposeRecorder());
     super.dispose();
   }

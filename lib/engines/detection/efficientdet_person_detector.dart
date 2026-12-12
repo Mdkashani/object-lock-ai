@@ -1,6 +1,7 @@
 import 'package:camera/camera.dart';
 import 'package:object_detection/object_detection.dart';
 
+import '../../core/async_resource.dart';
 import '../../core/geometry/normalized_rect.dart';
 import '../../engines/tracking/multi_person_tracker.dart';
 
@@ -9,25 +10,25 @@ import '../../engines/tracking/multi_person_tracker.dart';
 /// Only person detections cross this boundary; the tracker and UI remain
 /// independent of the third-party detector's concrete result types.
 class EfficientDetPersonDetector {
-  ObjectDetector? _detector;
+  late final AsyncResource<ObjectDetector> _resource = AsyncResource<ObjectDetector>(
+        create: () => ObjectDetector.create(
+          model: ObjectDetectionModel.efficientDetLite0,
+          useCompiledModel: false,
+        ),
+        dispose: (detector) => detector.dispose(),
+      );
 
-  bool get isReady => _detector?.isReady ?? false;
+  bool get isReady => _resource.value?.isReady ?? false;
 
   Future<void> initialize() async {
-    if (_detector != null) {
-      throw StateError('Person detector has already been initialized.');
-    }
-    _detector = await ObjectDetector.create(
-      model: ObjectDetectionModel.efficientDetLite0,
-      useCompiledModel: false,
-    );
+    await _resource.acquire();
   }
 
   Future<List<PersonDetection>> detect(
     CameraImage image, {
     CameraFrameRotation? rotation,
   }) async {
-    final detector = _detector;
+    final detector = _resource.value;
     if (detector == null || !detector.isReady) {
       throw StateError('Person detector is not initialized.');
     }
@@ -58,9 +59,5 @@ class EfficientDetPersonDetector {
     }).toList(growable: false);
   }
 
-  Future<void> dispose() async {
-    final detector = _detector;
-    _detector = null;
-    await detector?.dispose();
-  }
+  Future<void> dispose() => _resource.dispose();
 }

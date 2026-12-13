@@ -9,11 +9,13 @@ class PersonOverlayPainter extends CustomPainter {
     required this.people,
     required this.imageSize,
     this.mirror = false,
+    this.selectedTrackId,
   });
 
   final List<TrackedPerson> people;
   final Size imageSize;
   final bool mirror;
+  final int? selectedTrackId;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -28,10 +30,7 @@ class PersonOverlayPainter extends CustomPainter {
       viewHeight: size.height,
       mirror: mirror,
     );
-    final boxPaint = Paint()
-      ..color = const Color(0xFF20C6C1)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.5;
+    final boxPaint = Paint()..style = PaintingStyle.stroke;
     final labelBackground = Paint()
       ..color = const Color(0xDD090B20)
       ..style = PaintingStyle.fill;
@@ -49,6 +48,12 @@ class PersonOverlayPainter extends CustomPainter {
         box.bottom * imageSize.height,
       );
       final rect = Rect.fromPoints(topLeft, bottomRight);
+      final isSelected = person.trackId == selectedTrackId;
+      boxPaint
+        ..color = isSelected
+            ? const Color(0xFFE5B982)
+            : const Color(0xFF20C6C1)
+        ..strokeWidth = isSelected ? 4 : 2.5;
       canvas.drawRRect(
         RRect.fromRectAndRadius(rect, const Radius.circular(8)),
         boxPaint,
@@ -56,7 +61,7 @@ class PersonOverlayPainter extends CustomPainter {
 
       final label = TextPainter(
         text: TextSpan(
-          text: 'ID ${person.trackId}  ${(person.detection.confidence * 100).round()}%',
+          text: '${isSelected ? 'SELECTED • ' : ''}ID ${person.trackId}  ${(person.detection.confidence * 100).round()}%',
           style: const TextStyle(
             color: Colors.white,
             fontSize: 12,
@@ -84,5 +89,6 @@ class PersonOverlayPainter extends CustomPainter {
   bool shouldRepaint(covariant PersonOverlayPainter oldDelegate) =>
       oldDelegate.people != people ||
       oldDelegate.imageSize != imageSize ||
-      oldDelegate.mirror != mirror;
+      oldDelegate.mirror != mirror ||
+      oldDelegate.selectedTrackId != selectedTrackId;
 }

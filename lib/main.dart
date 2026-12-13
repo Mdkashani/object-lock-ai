@@ -590,45 +590,80 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       CameraSessionStatus.ready => 'Camera ready',
     };
 
-    return Container(
-      decoration: BoxDecoration(
-        color: const Color(0xFF11152E),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: const Color(0xFF343A60)),
-      ),
-      alignment: Alignment.center,
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            isInitializing ? Icons.camera : Icons.no_photography_outlined,
-            size: 52,
-            color: const Color(0xFF20C6C1),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxHeight < 180;
+        final contentPadding = compact ? 8.0 : 16.0;
+        final iconSize = compact ? 32.0 : 52.0;
+        final titleGap = compact ? 6.0 : 14.0;
+        final actionGap = compact ? 8.0 : 16.0;
+
+        return Container(
+          decoration: BoxDecoration(
+            color: const Color(0xFF11152E),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: const Color(0xFF343A60)),
           ),
-          const SizedBox(height: 14),
-          Text(title, textAlign: TextAlign.center),
-          if (_cameraState.message != null) ...[
-            const SizedBox(height: 8),
-            Text(
-              _cameraState.message!,
-              textAlign: TextAlign.center,
-              style: const TextStyle(color: Colors.white70),
+          alignment: Alignment.center,
+          padding: EdgeInsets.all(contentPadding),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  isInitializing ? Icons.camera : Icons.no_photography_outlined,
+                  size: iconSize,
+                  color: const Color(0xFF20C6C1),
+                ),
+                SizedBox(height: titleGap),
+                Text(
+                  title,
+                  textAlign: TextAlign.center,
+                  maxLines: compact ? 1 : 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                if (_cameraState.message != null) ...[
+                  SizedBox(height: compact ? 4 : 8),
+                  Text(
+                    _cameraState.message!,
+                    textAlign: TextAlign.center,
+                    maxLines: compact ? 1 : 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white70),
+                  ),
+                ],
+                if (isInitializing) ...[
+                  SizedBox(height: actionGap),
+                  SizedBox(
+                    width: compact ? 18 : 28,
+                    height: compact ? 18 : 28,
+                    child: const CircularProgressIndicator(strokeWidth: 2.5),
+                  ),
+                ] else if (_cameraState.canRetry) ...[
+                  SizedBox(height: actionGap),
+                  if (compact)
+                    TextButton.icon(
+                      onPressed: () => unawaited(_initializeCamera()),
+                      icon: const Icon(Icons.refresh, size: 16),
+                      label: const Text('Retry'),
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        minimumSize: const Size(0, 32),
+                      ),
+                    )
+                  else
+                    FilledButton.icon(
+                      onPressed: () => unawaited(_initializeCamera()),
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('Retry camera'),
+                    ),
+                ],
+              ],
             ),
-          ],
-          if (isInitializing) ...[
-            const SizedBox(height: 16),
-            const CircularProgressIndicator(),
-          ] else if (_cameraState.canRetry) ...[
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: () => unawaited(_initializeCamera()),
-              icon: const Icon(Icons.refresh),
-              label: const Text('Retry camera'),
-            ),
-          ],
-        ],
-      ),
+          ),
+        );
+      },
     );
   }
 

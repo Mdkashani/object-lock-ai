@@ -5,6 +5,7 @@ import 'package:flutter_litert/flutter_litert.dart'
     show detectionSize, rotationForFrame;
 
 import 'package:camera/camera.dart';
+import 'package:gal/gal.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
@@ -16,6 +17,7 @@ import 'features/live_camera/camera_session_state.dart';
 import 'features/live_camera/camera_operation_queue.dart';
 import 'features/live_camera/frame_processing_gate.dart';
 import 'features/live_camera/person_overlay_painter.dart';
+import 'features/live_camera/person_selection.dart';
 
 void main() => runApp(const ObjectLockApp());
 
@@ -60,6 +62,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
 
   Future<void>? _processingFrame;
   List<TrackedPerson> _trackedPeople = const [];
+  int? _selectedTrackId;
   Size? _detectionImageSize;
   String? _detectionMessage = 'Preparing on-device person detector…';
   String _motionMessage = 'Motion analysis is initializing.';
@@ -104,6 +107,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     _motionFrameGate.reset();
     _lastMotionUiUpdateMs = -1;
     _trackedPeople = const [];
+    _selectedTrackId = null;
     _detectionImageSize = null;
     if (!mounted || generation != _cameraGeneration) return;
 
@@ -390,6 +394,27 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     }
   }
 
+  void _selectPersonAt(Offset position, Size viewSize) {
+    final imageSize = _detectionImageSize;
+    if (imageSize == null || !_cameraState.isReady) return;
+    final selected = hitTestTrackedPerson(
+      people: _trackedPeople,
+      position: position,
+      imageSize: imageSize,
+      viewSize: viewSize,
+      mirror: _cameras.isNotEmpty &&
+          _cameras[_activeCameraIndex].lensDirection ==
+              CameraLensDirection.front,
+    );
+    if (selected == _selectedTrackId) return;
+    setState(() {
+      _selectedTrackId = selected;
+      _detectionMessage = selected == null
+          ? 'Selection cleared.'
+          : 'Selected tracked person ID $selected.';
+    });
+  }
+
   Future<void> _startVideoRecording() =>
       _cameraOperations.run(_startVideoRecordingNow);
 
@@ -446,6 +471,16 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       await videoDirectory.create(recursive: true);
       final destination = '${videoDirectory.path}/object-lock-${DateTime.now().millisecondsSinceEpoch}.mp4';
       final savedFile = await File(temporaryFile.path).copy(destination);
+      if (!await savedFile.exists() || await savedFile.length() == 0) {
+        throw FileSystemException('Recorded video is missing or empty.', savedFile.path);
+      }
+      var galleryMessage = 'Video saved locally, but not yet added to Gallery.';
+      try {
+        await Gal.putVideo(savedFile.path, album: 'Object Lock AI');
+        galleryMessage = 'Video saved to the Object Lock AI album in Gallery.';
+      } catch (galleryError) {
+        galleryMessage = 'Video saved inside the app, but Gallery export failed: $galleryError';
+      }
       try {
         await File(temporaryFile.path).delete();
       } on FileSystemException {
@@ -455,7 +490,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       setState(() {
         _isVideoRecording = false;
         _lastVideoPath = savedFile.path;
-        _videoMessage = 'Video saved locally as MP4.';
+        _videoMessage = galleryMessage;
       });
     } catch (error) {
       if (!mounted) return;
@@ -688,8 +723,15 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                 flex: 6,
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                  child: Stack(
-                    fit: StackFit.expand,
+                  child: LayoutBuilder(
+                    builder: (context, constraints) => GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTapDown: (details) => _selectPersonAt(
+                        details.localPosition,
+                        constraints.biggest,
+                      ),
+                      child: Stack(
+                        fit: StackFit.expand,
                     children: [
                       _buildCameraPreview(),
                       if (_cameraState.isReady && _detectionImageSize != null)
@@ -702,6 +744,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                                 mirror: _cameras.isNotEmpty &&
                                     _cameras[_activeCameraIndex].lensDirection ==
                                         CameraLensDirection.front,
+                                selectedTrackId: _selectedTrackId,
                               ),
                               child: const SizedBox.expand(),
                             ),
@@ -733,6 +776,8 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                           ),
                         ),
                     ],
+                      ),
+                    ),
                   ),
                 ),
               ),

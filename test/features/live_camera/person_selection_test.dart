@@ -32,9 +32,9 @@ void main() {
     test('does not select a box cropped outside the visible preview', () {
       final result = hitTestTrackedPerson(
         people: [person(7, 0.0, 0.25, 0.1, 0.75)],
-        position: const Offset(10, 50),
+        position: const Offset(10, 100),
         imageSize: const Size(100, 100),
-        viewSize: const Size(200, 100),
+        viewSize: const Size(100, 200),
       );
 
       expect(result, isNull);

@@ -127,6 +127,12 @@ The luma motion analyzer runs on the Y plane with median brightness-offset compe
 - Regression tests for tracking, low-confidence recovery, no low-confidence track creation, high-confidence priority, and frame-gate behavior.
 - Model download is checksum-verified by the upstream package CLI during CI; Apache-2.0 and model NOTICE are retained.
 
+## Mobile integration updates
+
+- Manual target selection uses a cover-fit-aware hit test that shares the preview overlay transform, including front-camera mirroring. The selected temporary Track ID is highlighted; it is not an identity claim.
+- Video export uses the `gal` Flutter package to publish the finalized MP4 to the Android Gallery album `Object Lock AI`, while retaining the app-private copy. The UI distinguishes local-save success from gallery-export failure.
+- Recording diagnostics count callback frames received, inference frames completed, and inference errors. These counters are intended to establish whether a physical device delivers frames through `startVideoRecording(onAvailable:)`; they do not themselves prove callback reliability.
+
 ## Explicitly not implemented or claimed
 
 - Full ByteTrack implementation, Kalman filtering, or appearance embeddings.

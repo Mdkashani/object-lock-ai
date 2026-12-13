@@ -8,6 +8,9 @@ Android-first, offline-first camera analysis application. The current developmen
 - On-device EfficientDet-Lite0 person detection from the live YUV420 camera stream.
 - Detector runs through the object_detection package's background isolate; camera-frame conversion, orientation compensation, and downscaling are performed off the UI thread.
 - Live bounding-box overlay uses the detector's post-rotation coordinate space and cover-fit mapping, including front-camera mirroring.
+- Tap-to-select tracked people using the same cover-fit and front-camera mirror transform as the overlay; selected targets receive a distinct highlight.
+- Video recordings are copied to app-private storage and exported to the Android Gallery in the `Object Lock AI` album. The UI reports gallery-export failures separately from local-save success.
+- During video recording, the app displays received, analyzed, and failed frame counts to diagnose device-specific `onAvailable` callback behavior.
 - Frame processing is bounded to one in-flight frame with a minimum 150 ms interval.
 - Project-owned multi-person tracker with high-confidence association first and low-confidence recovery second.
 - Low-confidence detections can recover an existing track but cannot create a new track.
@@ -66,7 +69,7 @@ See docs/THIRD_PARTY_INTEGRATION.md for repository review, licensing decisions, 
 - The active state is visibly indicated and can be stopped explicitly.
 - During recording, camera frames are delivered through the official `startVideoRecording(onAvailable:)` callback for motion and person analysis; the separate `startImageStream` is not started concurrently.
 - Motion percentages and broad-scene-change indicators describe visual changes only; they do not prove that a person is working.
-- Videos remain in the app's private local documents directory; this prototype does not upload them.
+- A private local copy of each video remains in the app's documents directory; a second copy is exported to the public Gallery album `Object Lock AI`. No video is uploaded.
 - Microphone recording is separate, OFF by default, requires explicit user action and Android permission, and is not synchronized to video.
 - Workplace deployment must use clear notice, documented authorization, access controls, retention limits, and applicable law.
 - Automated performance indicators must not independently trigger wage deductions or employment decisions; manager review and an opportunity to correct inaccurate records are required.

@@ -78,6 +78,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   bool _isRecording = false;
   bool _isVideoRecording = false;
   bool _isVideoBusy = false;
+  int _videoFramesReceived = 0;
+  int _videoFramesProcessed = 0;
+  int _videoFrameErrors = 0;
   bool _isBusy = false;
   String? _lastVideoPath;
   String? _videoMessage;
@@ -273,12 +276,20 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   void _handleCameraFrame(
     CameraImage image,
     CameraController controller,
-    int generation,
-  ) {
+    int generation, {
+    bool fromVideoRecording = false,
+  }) {
     if (generation != _detectionGeneration ||
         !identical(controller, _cameraController) ||
         image.planes.isEmpty) {
       return;
+    }
+
+    if (fromVideoRecording) {
+      _videoFramesReceived++;
+      if (mounted && (_videoFramesReceived == 1 || _videoFramesReceived % 10 == 0)) {
+        setState(() {});
+      }
     }
 
     final nowMs = _frameClock.elapsedMilliseconds;
@@ -315,7 +326,12 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
 
     final timestampMs = _frameClock.elapsedMilliseconds;
     if (!_frameGate.tryStart(timestampMs)) return;
-    final processing = _processPersonFrame(image, controller, generation);
+    final processing = _processPersonFrame(
+      image,
+      controller,
+      generation,
+      fromVideoRecording: fromVideoRecording,
+    );
     _processingFrame = processing;
     unawaited(processing.whenComplete(() {
       _frameGate.complete();
@@ -347,8 +363,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   Future<void> _processPersonFrame(
     CameraImage image,
     CameraController controller,
-    int generation,
-  ) async {
+    int generation, {
+    bool fromVideoRecording = false,
+  }) async {
     try {
       final camera = controller.description;
       final rotation = rotationForFrame(
@@ -377,6 +394,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         detections,
         timestampMs: _frameClock.elapsedMilliseconds,
       );
+      if (fromVideoRecording) _videoFramesProcessed++;
       setState(() {
         _trackedPeople = tracked;
         _detectionImageSize = imageSize;
@@ -390,7 +408,13 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
           !identical(controller, _cameraController)) {
         return;
       }
-      setState(() => _detectionMessage = 'Detection frame failed: $error');
+      if (fromVideoRecording) _videoFrameErrors++;
+      setState(() {
+        _detectionMessage = 'Detection frame failed: $error';
+        if (fromVideoRecording) {
+          _videoMessage = 'Video frames received: $_videoFramesReceived • analyzed: $_videoFramesProcessed • errors: $_videoFrameErrors';
+        }
+      });
     }
   }
 
@@ -430,6 +454,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     });
     try {
       await _stopPersonDetectionStream(controller: controller);
+      _videoFramesReceived = 0;
+      _videoFramesProcessed = 0;
+      _videoFrameErrors = 0;
       _motionAnalyzer.reset();
       _motionFrameGate.reset();
       _lastMotionUiUpdateMs = -1;
@@ -437,7 +464,12 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       _frameGate.reset();
       await controller.startVideoRecording(
         onAvailable: (image) {
-          _handleCameraFrame(image, controller, generation);
+          _handleCameraFrame(
+            image,
+            controller,
+            generation,
+            fromVideoRecording: true,
+          );
         },
       );
       if (!mounted) return;
@@ -837,6 +869,14 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                         if (_videoMessage != null) ...[
                           const SizedBox(height: 8),
                           Text(_videoMessage!, textAlign: TextAlign.center),
+                        ],
+                        if (_isVideoRecording || _videoFramesReceived > 0) ...[
+                          const SizedBox(height: 6),
+                          Text(
+                            'Frames received: $_videoFramesReceived • analyzed: $_videoFramesProcessed • errors: $_videoFrameErrors',
+                            textAlign: TextAlign.center,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
                         ],
                         if (_lastVideoPath != null) ...[
                           const SizedBox(height: 6),

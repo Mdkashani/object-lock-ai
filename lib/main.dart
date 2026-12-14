@@ -1015,7 +1015,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
               child: LayoutBuilder(
                 builder: (context, constraints) => GestureDetector(
                   behavior: HitTestBehavior.opaque,
-                  onTapDown: (details) => _selectPersonAt(details.localPosition, constraints.biggest),
+                  onTapUp: (details) => _selectPersonAt(details.localPosition, constraints.biggest),
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
@@ -1083,7 +1083,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                   child: Row(mainAxisSize: MainAxisSize.min, children: [
                     Icon(Icons.circle, size: 8, color: _cameraState.isReady ? Colors.greenAccent : Colors.orangeAccent),
                     const SizedBox(width: 7),
-                    Text(_cameraState.isReady ? 'LIVE' : 'CAMERA \${_cameraState.status.name.toUpperCase()}',
+                    Text(_cameraState.isReady ? 'LIVE' : 'CAMERA ${_cameraState.status.name.toUpperCase()}',
                         style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
                   ]),
                 ),
@@ -1172,7 +1172,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                             Padding(
                               padding: const EdgeInsets.only(top: 5),
                               child: Text(
-                                'Frames: \${_videoFramesReceived}  •  analyzed: \${_videoFramesProcessed}  •  errors: \${_videoFrameErrors}',
+                                'Frames: ${_videoFramesReceived}  •  analyzed: ${_videoFramesProcessed}  •  errors: ${_videoFrameErrors}',
                                 style: const TextStyle(fontSize: 10, color: Colors.white60),
                               ),
                             ),

@@ -67,8 +67,6 @@ class TemplateObjectTracker {
     _templateHeight = roiHeight;
     _template = _sample(
       luma,
-      width,
-      height,
       rowStride,
       pixelStride,
       left,
@@ -106,18 +104,32 @@ class TemplateObjectTracker {
     var bestError = double.infinity;
     var bestX = oldLeft;
     var bestY = oldTop;
-    for (var y = minY; y <= maxY; y++) {
-      for (var x = minX; x <= maxX; x++) {
+    final coarseStep = (radius / 12).floor().clamp(1, 32);
+    for (var y = minY; y <= maxY; y += coarseStep) {
+      for (var x = minX; x <= maxX; x += coarseStep) {
         final error = _compare(
           template,
           luma,
-          width,
-          height,
           rowStride,
           pixelStride,
           x,
           y,
         );
+        if (error < bestError) {
+          bestError = error;
+          bestX = x;
+          bestY = y;
+        }
+      }
+    }
+
+    final refineMinX = (bestX - coarseStep).clamp(minX, maxX);
+    final refineMaxX = (bestX + coarseStep).clamp(minX, maxX);
+    final refineMinY = (bestY - coarseStep).clamp(minY, maxY);
+    final refineMaxY = (bestY + coarseStep).clamp(minY, maxY);
+    for (var y = refineMinY; y <= refineMaxY; y++) {
+      for (var x = refineMinX; x <= refineMaxX; x++) {
+        final error = _compare(template, luma, width, rowStride, pixelStride, x, y);
         if (error < bestError) {
           bestError = error;
           bestX = x;
@@ -151,8 +163,6 @@ class TemplateObjectTracker {
 
   Uint8List _sample(
     Uint8List bytes,
-    int width,
-    int height,
     int rowStride,
     int pixelStride,
     int left,
@@ -176,7 +186,6 @@ class TemplateObjectTracker {
     Uint8List template,
     Uint8List bytes,
     int width,
-    int height,
     int rowStride,
     int pixelStride,
     int left,
@@ -197,7 +206,6 @@ class TemplateObjectTracker {
   void _validateFrame(
     Uint8List luma,
     int width,
-    int height,
     int rowStride,
     int pixelStride,
   ) {

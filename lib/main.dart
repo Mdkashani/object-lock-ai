@@ -531,21 +531,28 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     final normalizedX = (imageX / imageSize.width).clamp(0.0, 1.0).toDouble();
     final normalizedY = (imageY / imageSize.height).clamp(0.0, 1.0).toDouble();
 
-    final target = selectedPerson?.detection.box ??
-        (() {
-          final sidePixels = (imageSize.width < imageSize.height
-                  ? imageSize.width
-                  : imageSize.height) *
-              0.16;
-          final halfWidth = sidePixels / imageSize.width / 2;
-          final halfHeight = sidePixels / imageSize.height / 2;
-          return NormalizedRect.fromLTRB(
-            normalizedX - halfWidth,
-            normalizedY - halfHeight,
-            normalizedX + halfWidth,
-            normalizedY + halfHeight,
-          );
-        })();
+    final selectedLabel = selectedPerson?.detection.label.toLowerCase();
+    // Vehicle detections cover the whole vehicle. Use the actual tapped
+    // sub-region instead, so a tap on a visible plate can lock the plate area
+    // rather than the entire car. Other recognized objects use their model box.
+    final useTapRegion = selectedPerson == null ||
+        const {'car', 'truck', 'bus', 'motorcycle'}.contains(selectedLabel);
+    final target = useTapRegion
+        ? (() {
+            final sidePixels = (imageSize.width < imageSize.height
+                    ? imageSize.width
+                    : imageSize.height) *
+                (selectedPerson == null ? 0.16 : 0.08);
+            final halfWidth = sidePixels / imageSize.width / 2;
+            final halfHeight = sidePixels / imageSize.height / 2;
+            return NormalizedRect.fromLTRB(
+              normalizedX - halfWidth,
+              normalizedY - halfHeight,
+              normalizedX + halfWidth,
+              normalizedY + halfHeight,
+            );
+          })()
+        : selectedPerson.detection.box;
 
     final plane = frame.planes.first;
     final rawTarget = _displayToRawRect(target, _frameRotation(frame, controller));

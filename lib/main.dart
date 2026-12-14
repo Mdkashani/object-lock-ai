@@ -379,7 +379,6 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     bool fromVideoRecording = false,
   }) async {
     try {
-      final camera = controller.description;
       final rotation = _frameRotation(image, controller);
       if (_selectedTargetBox != null && image.planes.isNotEmpty) {
         final plane = image.planes.first;

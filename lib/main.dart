@@ -1252,30 +1252,35 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                 bottom: false,
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
-                  child: Row(
-                    children: [
-                      _glassPanel(
-                        const Padding(
-                          padding: EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                          child: Row(mainAxisSize: MainAxisSize.min, children: [
-                            Icon(Icons.center_focus_strong, color: Color(0xFF20C6C1), size: 19),
-                            SizedBox(width: 8),
-                            Text('OBJECT LOCK AI', style: TextStyle(fontWeight: FontWeight.w800, letterSpacing: 0.8)),
-                          ]),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _glassPanel(
+                          const Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                            child: Row(mainAxisSize: MainAxisSize.min, children: [
+                              Icon(Icons.center_focus_strong, color: Color(0xFF20C6C1), size: 19),
+                              SizedBox(width: 8),
+                              Text('OBJECT LOCK AI', style: TextStyle(fontWeight: FontWeight.w800, letterSpacing: 0.8)),
+                            ]),
+                          ),
+                          radius: BorderRadius.circular(18),
                         ),
-                        radius: BorderRadius.circular(18),
-                      ),
-                      const Spacer(),
-                      _glassIconButton(
-                        icon: Icons.cameraswitch, tooltip: 'Switch camera',
-                        onPressed: _cameras.length > 1 && _cameraState.isReady && !_isVideoRecording ? _switchCamera : null,
-                      ),
-                      const SizedBox(width: 8),
-                      _glassIconButton(
-                        icon: Icons.settings, tooltip: 'Camera settings',
-                        onPressed: _cameraState.isReady ? _showCameraSettings : null,
-                      ),
-                    ],
+                        const SizedBox(width: 10),
+                        _glassIconButton(
+                          icon: Icons.cameraswitch, tooltip: 'Switch camera',
+                          onPressed: _cameras.length > 1 && _cameraState.isReady && !_isVideoRecording ? _switchCamera : null,
+                        ),
+                        const SizedBox(width: 8),
+                        _glassIconButton(
+                          icon: Icons.settings, tooltip: 'Camera settings',
+                          onPressed: _cameraState.isReady ? _showCameraSettings : null,
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),

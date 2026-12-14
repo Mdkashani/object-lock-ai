@@ -922,9 +922,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Automatically record separate audio'),
-                subtitle: const Text('Save microphone sound as a matching M4A file.'),
+                subtitle: const Text('Save a matching M4A file. Applies to the next recording.'),
                 value: _automaticAudioRecording,
-                onChanged: (value) async {
+                onChanged: _isVideoRecording ? null : (value) async {
                   await _setAutomaticAudioRecording(value);
                   setSheetState(() {});
                 },

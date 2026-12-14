@@ -108,7 +108,7 @@ class TemplateObjectTracker {
     for (var y = minY; y <= maxY; y += coarseStep) {
       for (var x = minX; x <= maxX; x += coarseStep) {
         final error = _compare(
-          template, luma, width, rowStride, pixelStride, x, y,
+          template, luma, rowStride, pixelStride, x, y,
         );
         if (error < bestError) {
           bestError = error;
@@ -180,7 +180,6 @@ class TemplateObjectTracker {
   double _compare(
     Uint8List template,
     Uint8List bytes,
-    int width,
     int rowStride,
     int pixelStride,
     int left,

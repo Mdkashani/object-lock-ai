@@ -1,6 +1,6 @@
 import '../../core/geometry/normalized_rect.dart';
 
-/// One person detection emitted by any detector backend.
+/// One object detection emitted by any detector backend.
 ///
 /// Coordinates are normalized to the camera frame. [confidence] is the
 /// detector's confidence, not an identity confidence.
@@ -20,7 +20,7 @@ class PersonDetection {
   final String label;
 }
 
-/// A detection associated with a short-lived, camera-session track ID.
+/// An object detection associated with a short-lived camera-session track ID.
 ///
 /// A track ID is not a verified employee identity and must not be persisted
 /// as an employee ID.
@@ -52,7 +52,7 @@ class _Track {
   final String label;
 }
 
-/// Detector-agnostic, single-camera multi-person tracker based on IoU.
+/// Detector-agnostic, single-camera multi-object tracker based on IoU.
 ///
 /// This is a lightweight association baseline adapted from the bounding-box
 /// association approach in stefano-code/MultiPoseEstimation (MIT). It does

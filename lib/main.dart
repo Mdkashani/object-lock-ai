@@ -472,10 +472,13 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       viewSize: viewSize,
       mirror: isFrontCamera,
     );
-    final selectedPerson = selectedPersonId == null
-        ? null
-        : _trackedPeople.where((person) => person.trackId == selectedPersonId)
-            .firstOrNull;
+    TrackedPerson? selectedPerson;
+    for (final person in _trackedPeople) {
+      if (person.trackId == selectedPersonId) {
+        selectedPerson = person;
+        break;
+      }
+    }
 
     // Invert the same center-crop transform used by CameraPreview and the
     // overlay, then create a small ROI when the tap is not on a detected person.

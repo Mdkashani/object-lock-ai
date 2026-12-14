@@ -12,12 +12,16 @@ class TemplateObjectTracker {
     this.templateGridSize = 8,
     this.searchRadiusFraction = 0.35,
     this.maximumMeanAbsoluteError = 34,
+    this.smoothingFactor = 0.75,
   }) {
     if (templateGridSize < 4 || templateGridSize > 24) {
       throw ArgumentError.value(templateGridSize, 'templateGridSize');
     }
     if (!searchRadiusFraction.isFinite || searchRadiusFraction <= 0) {
       throw ArgumentError.value(searchRadiusFraction, 'searchRadiusFraction');
+    }
+    if (!smoothingFactor.isFinite || smoothingFactor <= 0 || smoothingFactor > 1) {
+      throw ArgumentError.value(smoothingFactor, 'smoothingFactor', 'Must be in (0, 1].');
     }
     if (!maximumMeanAbsoluteError.isFinite ||
         maximumMeanAbsoluteError < 0 ||
@@ -32,6 +36,7 @@ class TemplateObjectTracker {
   final int templateGridSize;
   final double searchRadiusFraction;
   final double maximumMeanAbsoluteError;
+  final double smoothingFactor;
 
   Uint8List? _template;
   int _templateWidth = 0;
@@ -137,11 +142,14 @@ class TemplateObjectTracker {
 
     if (bestError > maximumMeanAbsoluteError) return null;
 
+    final alpha = smoothingFactor;
+    final stableLeft = oldLeft + (bestX - oldLeft) * alpha;
+    final stableTop = oldTop + (bestY - oldTop) * alpha;
     final next = NormalizedRect.fromLTRB(
-      bestX / width,
-      bestY / height,
-      (bestX + _templateWidth) / width,
-      (bestY + _templateHeight) / height,
+      stableLeft / width,
+      stableTop / height,
+      (stableLeft + _templateWidth) / width,
+      (stableTop + _templateHeight) / height,
     );
     _target = next;
     return next;

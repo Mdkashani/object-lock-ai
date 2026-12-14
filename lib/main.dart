@@ -753,7 +753,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
           child: Column(
             children: [
               Expanded(
-                flex: 6,
+                flex: 10,
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
                   child: LayoutBuilder(
@@ -833,7 +833,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                 child: Card(
                   child: Padding(
-                    padding: const EdgeInsets.all(14),
+                    padding: const EdgeInsets.all(8),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -890,12 +890,12 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                 ),
               ),
               Flexible(
-                flex: 4,
+                flex: 1,
                 child: SingleChildScrollView(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
                   child: Card(
                     child: Padding(
-                      padding: const EdgeInsets.all(16),
+                      padding: const EdgeInsets.all(8),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [

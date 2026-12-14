@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter_litert/flutter_litert.dart'
     show CameraFrameRotation, detectionSize, rotationForFrame;
@@ -83,6 +84,12 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   int _cameraGeneration = 0;
 
   bool _isRecording = false;
+  bool _isAudioPaused = false;
+  bool _flashEnabled = false;
+  double _zoomLevel = 1;
+  double _minZoomLevel = 1;
+  double _maxZoomLevel = 1;
+  String? _cameraControlMessage;
   bool _isVideoRecording = false;
   bool _isVideoBusy = false;
   int _videoFramesReceived = 0;
@@ -159,6 +166,17 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       );
       _cameraController = candidate;
       await candidate.initialize();
+      try {
+        _minZoomLevel = await candidate.getMinZoomLevel();
+        _maxZoomLevel = await candidate.getMaxZoomLevel();
+        _zoomLevel = 1.0.clamp(_minZoomLevel, _maxZoomLevel).toDouble();
+        await candidate.setZoomLevel(_zoomLevel);
+      } catch (_) {
+        _minZoomLevel = 1;
+        _maxZoomLevel = 1;
+        _zoomLevel = 1;
+      }
+      _flashEnabled = false;
 
       if (!mounted || generation != _cameraGeneration) {
         await candidate.dispose();
@@ -714,6 +732,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       if (!mounted) return;
       setState(() {
         _isRecording = true;
+        _isAudioPaused = false;
         _lastRecordingPath = filePath;
         _message = 'Recording microphone audio on this device.';
       });
@@ -733,6 +752,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       if (!mounted) return;
       setState(() {
         _isRecording = false;
+        _isAudioPaused = false;
         _lastRecordingPath = path ?? _lastRecordingPath;
         _message = path == null
             ? 'Recording stopped. No file path was returned.'
@@ -744,6 +764,83 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     } finally {
       if (mounted) setState(() => _isBusy = false);
     }
+  }
+
+  Future<void> _pauseOrResumeRecording() async {
+    if (_isBusy || !_isRecording) return;
+    setState(() => _isBusy = true);
+    try {
+      if (_isAudioPaused) { await _recorder.resume(); } else { await _recorder.pause(); }
+      if (!mounted) return;
+      setState(() => _isAudioPaused = !_isAudioPaused);
+    } catch (error) {
+      if (mounted) setState(() => _message = 'Could not change microphone state: $error');
+    } finally { if (mounted) setState(() => _isBusy = false); }
+  }
+
+  Future<void> _setZoom(double value) async {
+    final controller = _cameraController;
+    if (controller == null || !_cameraState.isReady) return;
+    final next = value.clamp(_minZoomLevel, _maxZoomLevel).toDouble();
+    try {
+      await controller.setZoomLevel(next);
+      if (mounted) setState(() => _zoomLevel = next);
+    } catch (error) {
+      if (mounted) setState(() => _cameraControlMessage = 'Zoom unavailable: $error');
+    }
+  }
+
+  Future<void> _stepZoom(double delta) => _setZoom(_zoomLevel + delta);
+
+  Future<void> _toggleFlash() async {
+    final controller = _cameraController;
+    if (controller == null || !_cameraState.isReady) return;
+    final next = !_flashEnabled;
+    try {
+      await controller.setFlashMode(next ? FlashMode.torch : FlashMode.off);
+      if (mounted) setState(() { _flashEnabled = next; _cameraControlMessage = null; });
+    } catch (error) {
+      if (mounted) setState(() => _cameraControlMessage = 'Flash unavailable on this camera: $error');
+    }
+  }
+
+  void _showCameraSettings() {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF10152B),
+      showDragHandle: true,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, setSheetState) => Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text('Camera settings', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 18),
+              Row(children: [
+                const Icon(Icons.zoom_in), const SizedBox(width: 12),
+                Expanded(child: Slider(
+                  min: _minZoomLevel,
+                  max: _maxZoomLevel > _minZoomLevel ? _maxZoomLevel : _minZoomLevel + 0.01,
+                  value: _zoomLevel.clamp(_minZoomLevel, _maxZoomLevel > _minZoomLevel ? _maxZoomLevel : _minZoomLevel + 0.01).toDouble(),
+                  onChanged: _maxZoomLevel > _minZoomLevel ? (value) { setSheetState(() {}); unawaited(_setZoom(value)); } : null,
+                )),
+                Text('${_zoomLevel.toStringAsFixed(1)}×'),
+              ]),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Torch / flash'), value: _flashEnabled,
+                onChanged: (value) async { await _toggleFlash(); setSheetState(() {}); },
+              ),
+              if (_cameraControlMessage != null) Text(_cameraControlMessage!, style: const TextStyle(color: Colors.orangeAccent)),
+              const SizedBox(height: 8),
+              Text('Detection: ${_detectionMessage ?? 'Initializing'}', maxLines: 2, overflow: TextOverflow.ellipsis),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _disposeRecorder() async {
@@ -778,10 +875,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   Widget _buildCameraPreview() {
     final controller = _cameraController;
     if (_cameraState.isReady && controller != null) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(20),
-        child: CameraPreview(controller),
-      );
+      return CameraPreview(controller);
     }
 
     final isInitializing =
@@ -872,36 +966,58 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     );
   }
 
+  Widget _glassPanel(Widget child, {BorderRadius radius = const BorderRadius.all(Radius.circular(22))}) {
+    return ClipRRect(
+      borderRadius: radius,
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: const Color(0xCC090B20),
+            borderRadius: radius,
+            border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
+          ),
+          child: child,
+        ),
+      ),
+    );
+  }
+
+  Widget _glassIconButton({
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback? onPressed,
+    Color? color,
+    bool prominent = false,
+  }) {
+    return _glassPanel(
+      IconButton(
+        tooltip: tooltip,
+        onPressed: onPressed,
+        icon: Icon(icon, color: color ?? Colors.white, size: prominent ? 28 : 23),
+        padding: const EdgeInsets.all(10),
+        constraints: BoxConstraints.tightFor(
+          width: prominent ? 58 : 48,
+          height: prominent ? 58 : 48,
+        ),
+      ),
+      radius: BorderRadius.circular(prominent ? 29 : 18),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(
-          title: const Text('OBJECT LOCK AI'),
-          actions: [
-            IconButton(
-              tooltip: 'Switch camera',
-              onPressed: _cameras.length > 1 && _cameraState.isReady
-                  ? _switchCamera
-                  : null,
-              icon: const Icon(Icons.cameraswitch),
-            ),
-          ],
-        ),
-        body: SafeArea(
-          child: Column(
-            children: [
-              Expanded(
-                flex: 10,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                  child: LayoutBuilder(
-                    builder: (context, constraints) => GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTapDown: (details) => _selectPersonAt(
-                        details.localPosition,
-                        constraints.biggest,
-                      ),
-                      child: Stack(
-                        fit: StackFit.expand,
+        backgroundColor: const Color(0xFF090B20),
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            Positioned.fill(
+              child: LayoutBuilder(
+                builder: (context, constraints) => GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTapDown: (details) => _selectPersonAt(details.localPosition, constraints.biggest),
+                  child: Stack(
+                    fit: StackFit.expand,
                     children: [
                       _buildCameraPreview(),
                       if (_cameraState.isReady && _detectionImageSize != null)
@@ -911,9 +1027,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                               painter: PersonOverlayPainter(
                                 people: _trackedPeople,
                                 imageSize: _detectionImageSize!,
-                                mirror: _cameras.isNotEmpty &&
-                                    _cameras[_activeCameraIndex].lensDirection ==
-                                        CameraLensDirection.front,
+                                mirror: _cameras.isNotEmpty && _cameras[_activeCameraIndex].lensDirection == CameraLensDirection.front,
                                 selectedTrackId: _selectedTrackId,
                                 selectedTargetBox: _selectedTargetBox,
                                 targetTrackingLost: _targetTrackingLost,
@@ -922,186 +1036,163 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                             ),
                           ),
                         ),
-                      if (_cameraState.isReady)
-                        Positioned(
-                          left: 12,
-                          top: 12,
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.65),
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                            child: const Padding(
-                              padding: EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 7,
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(Icons.circle, color: Colors.greenAccent, size: 9),
-                                  SizedBox(width: 7),
-                                  Text('LIVE CAMERA'),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
                     ],
-                      ),
-                    ),
                   ),
                 ),
               ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: Row(
-                  children: [
-                    const Icon(Icons.info_outline, size: 18),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        '${_detectionMessage ?? 'On-device person detection is initializing.'}\n$_motionMessage',
-                        style: Theme.of(context).textTheme.bodySmall,
+            ),
+            Positioned(
+              top: 0, left: 0, right: 0,
+              child: SafeArea(
+                bottom: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+                  child: Row(
+                    children: [
+                      _glassPanel(
+                        const Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                          child: Row(mainAxisSize: MainAxisSize.min, children: [
+                            Icon(Icons.center_focus_strong, color: Color(0xFF20C6C1), size: 19),
+                            SizedBox(width: 8),
+                            Text('OBJECT LOCK AI', style: TextStyle(fontWeight: FontWeight.w800, letterSpacing: 0.8)),
+                          ]),
+                        ),
+                        radius: BorderRadius.circular(18),
                       ),
-                    ),
-                  ],
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(8),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Row(
-                          children: [
-                            Icon(
-                              Icons.videocam,
-                              color: _isVideoRecording ? Colors.redAccent : null,
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                _isVideoRecording
-                                    ? 'VIDEO RECORDING ACTIVE'
-                                    : 'VIDEO RECORDING OFF',
-                                style: const TextStyle(fontWeight: FontWeight.w600),
-                              ),
-                            ),
-                            if (_isVideoRecording)
-                              const Text('● REC', style: TextStyle(color: Colors.redAccent)),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        const Text('Records silent MP4 video from the live camera and saves it locally.'),
-                        const SizedBox(height: 10),
-                        FilledButton.icon(
-                          onPressed: _isVideoBusy || !_cameraState.isReady
-                              ? null
-                              : (_isVideoRecording ? _stopVideoRecording : _startVideoRecording),
-                          icon: Icon(_isVideoRecording ? Icons.stop : Icons.fiber_manual_record),
-                          label: Text(_isVideoRecording ? 'Stop video recording' : 'Start video recording'),
-                        ),
-                        if (_isVideoBusy) const LinearProgressIndicator(),
-                        if (_videoMessage != null) ...[
-                          const SizedBox(height: 8),
-                          Text(_videoMessage!, textAlign: TextAlign.center),
-                        ],
-                        if (_isVideoRecording || _videoFramesReceived > 0) ...[
-                          const SizedBox(height: 6),
-                          Text(
-                            'Frames received: $_videoFramesReceived • analyzed: $_videoFramesProcessed • errors: $_videoFrameErrors',
-                            textAlign: TextAlign.center,
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                        ],
-                        if (_lastVideoPath != null) ...[
-                          const SizedBox(height: 6),
-                          const Text('Latest saved MP4:'),
-                          SelectableText(_lastVideoPath!, textAlign: TextAlign.center),
-                        ],
-                      ],
-                    ),
+                      const Spacer(),
+                      _glassIconButton(
+                        icon: Icons.cameraswitch, tooltip: 'Switch camera',
+                        onPressed: _cameras.length > 1 && _cameraState.isReady && !_isVideoRecording ? _switchCamera : null,
+                      ),
+                      const SizedBox(width: 8),
+                      _glassIconButton(
+                        icon: Icons.settings, tooltip: 'Camera settings',
+                        onPressed: _cameraState.isReady ? _showCameraSettings : null,
+                      ),
+                    ],
                   ),
                 ),
               ),
-              Flexible(
-                flex: 1,
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-                  child: Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(8),
+            ),
+            Positioned(
+              left: 14, top: MediaQuery.paddingOf(context).top + 68,
+              child: _glassPanel(
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(Icons.circle, size: 8, color: _cameraState.isReady ? Colors.greenAccent : Colors.orangeAccent),
+                    const SizedBox(width: 7),
+                    Text(_cameraState.isReady ? 'LIVE' : 'CAMERA \${_cameraState.status.name.toUpperCase()}',
+                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                  ]),
+                ),
+                radius: BorderRadius.circular(16),
+              ),
+            ),
+            Positioned(
+              left: 10, right: 10, bottom: 0,
+              child: SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: _glassPanel(
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
                       child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        mainAxisSize: MainAxisSize.min,
                         children: [
+                          Row(children: [
+                            Expanded(child: Text(
+                              _detectionMessage ?? 'Object detection is initializing.',
+                              maxLines: 1, overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 11, color: Colors.white70),
+                            )),
+                            if (_isVideoRecording)
+                              const Text('● REC', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.w800)),
+                          ]),
+                          const SizedBox(height: 10),
                           Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                             children: [
-                              Icon(
-                                _isRecording
-                                    ? Icons.fiber_manual_record
-                                    : Icons.mic_none,
-                                color: _isRecording ? Colors.redAccent : null,
+                              _glassIconButton(
+                                icon: _flashEnabled ? Icons.flash_on : Icons.flash_off,
+                                tooltip: _flashEnabled ? 'Turn flash off' : 'Turn flash on',
+                                onPressed: _cameraState.isReady ? _toggleFlash : null,
+                                color: _flashEnabled ? const Color(0xFFE5B982) : null,
                               ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Text(
-                                  _isRecording
-                                      ? 'MICROPHONE RECORDING ACTIVE'
-                                      : 'Microphone recording is off',
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
+                              _glassIconButton(
+                                icon: Icons.zoom_out, tooltip: 'Zoom out',
+                                onPressed: _zoomLevel > _minZoomLevel ? () => _stepZoom(-0.5) : null,
+                              ),
+                              _glassIconButton(
+                                icon: _isVideoRecording ? Icons.stop : Icons.fiber_manual_record,
+                                tooltip: _isVideoRecording ? 'Stop video' : 'Start video',
+                                onPressed: _isVideoBusy || !_cameraState.isReady ? null : (_isVideoRecording ? _stopVideoRecording : _startVideoRecording),
+                                color: Colors.redAccent, prominent: true,
+                              ),
+                              _glassIconButton(
+                                icon: Icons.zoom_in, tooltip: 'Zoom in',
+                                onPressed: _zoomLevel < _maxZoomLevel ? () => _stepZoom(0.5) : null,
                               ),
                             ],
                           ),
                           const SizedBox(height: 8),
-                          const Text(
-                            'Audio starts only when you press Start. '
-                            'It is saved locally and is not synced to video yet.',
+                          Container(height: 1, color: Colors.white.withValues(alpha: 0.12)),
+                          const SizedBox(height: 6),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                            children: [
+                              _glassIconButton(
+                                icon: _isRecording ? Icons.mic : Icons.mic_none,
+                                tooltip: 'Start microphone recording',
+                                onPressed: _isBusy || _isRecording ? null : _startRecording,
+                                color: _isRecording ? Colors.redAccent : null,
+                              ),
+                              _glassIconButton(
+                                icon: _isAudioPaused ? Icons.play_arrow : Icons.pause,
+                                tooltip: _isAudioPaused ? 'Resume microphone recording' : 'Pause microphone recording',
+                                onPressed: _isBusy || !_isRecording ? null : _pauseOrResumeRecording,
+                              ),
+                              _glassIconButton(
+                                icon: Icons.stop_circle_outlined, tooltip: 'Stop microphone recording',
+                                onPressed: _isBusy || !_isRecording ? null : _stopRecording,
+                              ),
+                            ],
                           ),
-                          const SizedBox(height: 16),
-                          FilledButton.icon(
-                            onPressed: _isBusy
-                                ? null
-                                : (_isRecording
-                                    ? _stopRecording
-                                    : _startRecording),
-                            icon: Icon(_isRecording ? Icons.stop : Icons.mic),
-                            label: Text(
-                              _isRecording
-                                  ? 'Stop recording'
-                                  : 'Start recording',
-                            ),
-                          ),
-                          if (_isBusy) const LinearProgressIndicator(),
-                          if (_message != null) ...[
-                            const SizedBox(height: 12),
-                            Text(_message!, textAlign: TextAlign.center),
-                          ],
-                          if (_lastRecordingPath != null) ...[
-                            const SizedBox(height: 8),
-                            const Text(
-                              'Latest local file:',
-                              style: TextStyle(fontWeight: FontWeight.w600),
-                            ),
-                            SelectableText(
-                              _lastRecordingPath!,
-                              textAlign: TextAlign.center,
+                          if (_videoMessage != null || _message != null || _cameraControlMessage != null) ...[
+                            const SizedBox(height: 7),
+                            Text(
+                              _cameraControlMessage ?? _videoMessage ?? _message!,
+                              maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center,
+                              style: const TextStyle(fontSize: 10, color: Colors.white70),
                             ),
                           ],
+                          if (_isVideoRecording)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 5),
+                              child: Text(
+                                'Frames: \${_videoFramesReceived}  •  analyzed: \${_videoFramesProcessed}  •  errors: \${_videoFrameErrors}',
+                                style: const TextStyle(fontSize: 10, color: Colors.white60),
+                              ),
+                            ),
+                          if (_lastVideoPath != null || _lastRecordingPath != null)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 4),
+                              child: Text(
+                                _lastVideoPath != null ? 'Video saved • Gallery export attempted' : 'Audio file saved locally',
+                                style: const TextStyle(fontSize: 10, color: Colors.white60),
+                              ),
+                            ),
                         ],
                       ),
                     ),
+                    radius: BorderRadius.circular(26),
                   ),
                 ),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       );
 }

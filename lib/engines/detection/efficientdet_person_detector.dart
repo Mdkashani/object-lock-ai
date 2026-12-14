@@ -7,7 +7,7 @@ import '../../engines/tracking/multi_person_tracker.dart';
 
 /// Project-owned boundary around the EfficientDet-Lite0 implementation.
 ///
-/// Only person detections cross this boundary; the tracker and UI remain
+/// COCO object detections cross this boundary; the tracker and UI remain
 /// independent of the third-party detector's concrete result types.
 class EfficientDetPersonDetector {
   late final AsyncResource<ObjectDetector> _resource =
@@ -41,7 +41,6 @@ class EfficientDetPersonDetector {
       options: const ObjectDetectorOptions(
         scoreThreshold: 0.1,
         maxResults: 30,
-        categoryAllowlist: ['person'],
       ),
     );
 
@@ -56,6 +55,7 @@ class EfficientDetPersonDetector {
           box.bottomRight.y / size.height,
         ),
         confidence: object.score,
+        label: object.categoryName,
       );
     }).toList()
       ..sort((a, b) => b.confidence.compareTo(a.confidence));
@@ -65,7 +65,8 @@ class EfficientDetPersonDetector {
     final filtered = <PersonDetection>[];
     for (final candidate in detections) {
       if (filtered.every(
-        (accepted) => _intersectionOverUnion(candidate.box, accepted.box) < 0.55,
+        (accepted) => accepted.label != candidate.label ||
+            _intersectionOverUnion(candidate.box, accepted.box) < 0.55,
       )) {
         filtered.add(candidate);
       }

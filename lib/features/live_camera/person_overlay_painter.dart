@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_litert/flutter_litert.dart';
 
+import '../../core/geometry/normalized_rect.dart';
 import '../../engines/tracking/multi_person_tracker.dart';
 
 /// Paints normalized tracked-person boxes over the camera's cover-fitted view.
@@ -10,16 +11,21 @@ class PersonOverlayPainter extends CustomPainter {
     required this.imageSize,
     this.mirror = false,
     this.selectedTrackId,
+    this.selectedTargetBox,
+    this.targetTrackingLost = false,
   });
 
   final List<TrackedPerson> people;
   final Size imageSize;
   final bool mirror;
   final int? selectedTrackId;
+  final NormalizedRect? selectedTargetBox;
+  final bool targetTrackingLost;
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (people.isEmpty || imageSize.width <= 0 || imageSize.height <= 0) {
+    if ((people.isEmpty && selectedTargetBox == null) ||
+        imageSize.width <= 0 || imageSize.height <= 0) {
       return;
     }
 
@@ -82,6 +88,50 @@ class PersonOverlayPainter extends CustomPainter {
       );
       label.paint(canvas, labelRect.topLeft + const Offset(6, 4));
     }
+    final targetBox = selectedTargetBox;
+    if (targetBox != null) {
+      final topLeft = transform.map(
+        targetBox.left * imageSize.width,
+        targetBox.top * imageSize.height,
+      );
+      final bottomRight = transform.map(
+        targetBox.right * imageSize.width,
+        targetBox.bottom * imageSize.height,
+      );
+      final rect = Rect.fromPoints(topLeft, bottomRight);
+      final targetPaint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 4
+        ..color = targetTrackingLost
+            ? const Color(0xFFFF8A65)
+            : const Color(0xFFE5B982);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, const Radius.circular(10)),
+        targetPaint,
+      );
+      final label = TextPainter(
+        text: TextSpan(
+          text: targetTrackingLost ? 'TARGET LOST • SEARCHING' : 'LOCKED TARGET',
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      final labelRect = Rect.fromLTWH(
+        rect.left,
+        (rect.top - label.height - 8).clamp(0.0, size.height).toDouble(),
+        label.width + 12,
+        label.height + 8,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(labelRect, const Radius.circular(5)),
+        labelBackground,
+      );
+      label.paint(canvas, labelRect.topLeft + const Offset(6, 4));
+    }
     canvas.restore();
   }
 
@@ -90,5 +140,7 @@ class PersonOverlayPainter extends CustomPainter {
       oldDelegate.people != people ||
       oldDelegate.imageSize != imageSize ||
       oldDelegate.mirror != mirror ||
-      oldDelegate.selectedTrackId != selectedTrackId;
+      oldDelegate.selectedTrackId != selectedTrackId ||
+      oldDelegate.selectedTargetBox != selectedTargetBox ||
+      oldDelegate.targetTrackingLost != targetTrackingLost;
 }

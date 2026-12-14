@@ -71,7 +71,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   bool _targetTrackingLost = false;
   CameraImage? _latestCameraFrame;
   Size? _detectionImageSize;
-  String? _detectionMessage = 'Preparing on-device person detector…';
+  String? _detectionMessage = 'Preparing on-device object detector…';
   String _motionMessage = 'Motion analysis is initializing.';
   int _detectionGeneration = 0;
   int _lastMotionUiUpdateMs = -1;
@@ -246,13 +246,13 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   Future<void> _ensurePersonDetector() async {
     if (_personDetector.isReady) return;
     if (mounted) {
-      setState(() => _detectionMessage = 'Loading EfficientDet-Lite0 model…');
+      setState(() => _detectionMessage = 'Loading EfficientDet-Lite0 object model…');
     }
     try {
       await _personDetector.initialize();
       if (!mounted) return;
       setState(() {
-        _detectionMessage = 'Live person detection is active.';
+        _detectionMessage = 'Live object detection is active.';
       });
     } catch (error) {
       if (!mounted) return;
@@ -425,8 +425,8 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         _trackedPeople = tracked;
         _detectionImageSize = imageSize;
         _detectionMessage = tracked.isEmpty
-            ? 'Live detector active • no person detected in the latest frame.'
-            : 'Live detector active • ${tracked.length} person(s) tracked.';
+            ? 'Live object detector active • no object detected in the latest frame.'
+            : 'Live object detector active • ${tracked.length} object(s) tracked.';
       });
     } catch (error) {
       if (!mounted ||

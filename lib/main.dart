@@ -1304,7 +1304,18 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                             if (_isVideoRecording)
                               const Text('● REC', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.w800)),
                           ]),
-                          const SizedBox(height: 10),
+                          Padding(
+                            padding: const EdgeInsets.only(top: 3, bottom: 8),
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                _motionMessage,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 10, color: Colors.white54),
+                              ),
+                            ),
+                          ),
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                             children: [

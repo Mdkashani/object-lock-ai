@@ -574,7 +574,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
           ? 'Could not initialize visual lock. Tap a larger visible area.'
           : selectedPersonId == null
               ? 'Visual target locked. Tracking the tapped image region.'
-              : 'Person and visual target locked • ID $selectedPersonId.';
+              : 'Detected object and visual target locked • ID $selectedPersonId.';
     });
   }
 

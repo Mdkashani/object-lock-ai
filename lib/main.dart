@@ -776,7 +776,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         throw FileSystemException('Recorded video is missing or empty.', savedFile.path);
       }
 
-      var metadataWarning;
+      String? metadataWarning;
       try {
         final metadataFile = File(session.metadataPath);
         final decodedMetadata = await metadataFile.exists()

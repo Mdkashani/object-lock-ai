@@ -491,8 +491,8 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     var imageX = (position.dx - offsetX) / scale;
     final imageY = (position.dy - offsetY) / scale;
     if (isFrontCamera) imageX = imageSize.width - imageX;
-    final normalizedX = (imageX / imageSize.width).clamp(0.0, 1.0);
-    final normalizedY = (imageY / imageSize.height).clamp(0.0, 1.0);
+    final normalizedX = (imageX / imageSize.width).clamp(0.0, 1.0).toDouble();
+    final normalizedY = (imageY / imageSize.height).clamp(0.0, 1.0).toDouble();
 
     final target = selectedPerson?.detection.box ??
         (() {

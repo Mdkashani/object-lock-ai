@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show ImageFilter;
 
@@ -10,6 +11,7 @@ import 'package:gal/gal.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
+import 'package:share_plus/share_plus.dart';
 
 import 'engines/detection/efficientdet_person_detector.dart';
 import 'core/geometry/normalized_rect.dart';
@@ -22,6 +24,7 @@ import 'features/live_camera/camera_lifecycle_policy.dart';
 import 'features/live_camera/frame_processing_gate.dart';
 import 'features/live_camera/person_overlay_painter.dart';
 import 'features/live_camera/person_selection.dart';
+import 'features/live_camera/recording_session_paths.dart';
 
 void main() => runApp(const ObjectLockApp());
 
@@ -73,7 +76,6 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   CameraImage? _latestCameraFrame;
   Size? _detectionImageSize;
   String? _detectionMessage = 'Preparing on-device object detector…';
-  String _motionMessage = 'Motion analysis is initializing.';
   int _detectionGeneration = 0;
   int _lastMotionUiUpdateMs = -1;
 
@@ -84,7 +86,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   int _cameraGeneration = 0;
 
   bool _isRecording = false;
-  bool _isAudioPaused = false;
+  bool _automaticAudioRecording = true;
+  RecordingSessionPaths? _activeRecordingSession;
+  String? _lastAudioPath;
   bool _flashEnabled = false;
   double _zoomLevel = 1;
   double _minZoomLevel = 1;
@@ -105,6 +109,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    unawaited(_loadAudioPreference());
     unawaited(_initializeCamera());
   }
 
@@ -608,7 +613,33 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       _isVideoBusy = true;
       _videoMessage = null;
     });
+
+    var microphonePermissionGranted = false;
+    String? microphoneWarning;
+    var audioStarted = false;
+    RecordingSessionPaths? session;
     try {
+      final documents = await getApplicationDocumentsDirectory();
+      final recordingsDirectory = Directory('${documents.path}/recordings');
+      await Directory('${recordingsDirectory.path}/videos').create(recursive: true);
+      session = RecordingSessionPaths.fromTimestamp(
+        rootDirectory: recordingsDirectory.path,
+        timestamp: DateTime.now().millisecondsSinceEpoch,
+      );
+
+      // Ask before video starts so a permission dialog cannot create a silent
+      // opening segment in the video.
+      if (_automaticAudioRecording) {
+        try {
+          microphonePermissionGranted = await _recorder.hasPermission();
+          if (!microphonePermissionGranted) {
+            microphoneWarning = 'Microphone permission denied. Video will be recorded without audio.';
+          }
+        } catch (error) {
+          microphoneWarning = 'Microphone unavailable. Video will continue silently: $error';
+        }
+      }
+
       await _stopPersonDetectionStream(controller: controller);
       _videoFramesReceived = 0;
       _videoFramesProcessed = 0;
@@ -628,14 +659,67 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
           );
         },
       );
+      final videoStartedAt = DateTime.now();
+
+      DateTime? audioStartedAt;
+      if (_automaticAudioRecording && microphonePermissionGranted) {
+        try {
+          await Directory('${recordingsDirectory.path}/audio').create(recursive: true);
+          await _recorder.start(
+            const RecordConfig(encoder: AudioEncoder.aacLc),
+            path: session.audioPath,
+          );
+          audioStarted = true;
+          audioStartedAt = DateTime.now();
+        } catch (error) {
+          microphoneWarning = 'Video is recording, but microphone capture failed: $error';
+          try {
+            final partial = File(session.audioPath);
+            if (await partial.exists()) await partial.delete();
+          } catch (_) {
+            // Keep the camera recording even if cleanup of a partial audio
+            // file is not possible.
+          }
+        }
+      }
+
+      final metadata = <String, Object?>{
+        'recordingId': session.id,
+        'videoFile': session.videoPath,
+        'audioFile': audioStarted ? session.audioPath : null,
+        'videoStartedAt': videoStartedAt.toIso8601String(),
+        'audioStartedAt': audioStartedAt?.toIso8601String(),
+        'audioStartOffsetMs': audioStartedAt?.difference(videoStartedAt).inMilliseconds,
+      };
+      await File(session.metadataPath).writeAsString(jsonEncode(metadata));
+
       if (!mounted) return;
       setState(() {
         _isVideoRecording = true;
-        _videoMessage = 'Video recording is active. No microphone audio is captured.';
+        _isRecording = audioStarted;
+        _activeRecordingSession = session;
+        _lastRecordingPath = audioStarted ? session.audioPath : null;
+        _videoMessage = microphoneWarning ??
+            (audioStarted
+                ? 'Video and separate M4A audio are recording.'
+                : _automaticAudioRecording
+                    ? 'Video is recording without microphone audio.'
+                    : 'Video recording is active. Audio capture is disabled in settings.');
       });
     } catch (error) {
+      if (audioStarted) {
+        try {
+          await _recorder.stop();
+        } catch (_) {
+          // The recorder may already have stopped after a platform failure.
+        }
+      }
       if (!mounted) return;
-      setState(() => _videoMessage = 'Could not start video: $error');
+      setState(() {
+        _isRecording = false;
+        _isVideoRecording = false;
+        _videoMessage = 'Could not start video recording: $error';
+      });
     } finally {
       if (mounted) {
         setState(() => _isVideoBusy = false);
@@ -651,23 +735,53 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     final controller = _cameraController;
     if (_isVideoBusy || !_isVideoRecording || controller == null) return;
     setState(() => _isVideoBusy = true);
+    String? audioPath;
+    String? audioWarning;
     try {
+      final session = _activeRecordingSession;
+      if (_isRecording) {
+        try {
+          audioPath = await _recorder.stop() ?? _lastRecordingPath;
+          _isRecording = false;
+          if (audioPath != null) {
+            final audioFile = File(audioPath);
+            if (!await audioFile.exists() || await audioFile.length() == 0) {
+              audioWarning = 'The audio file was empty or could not be verified.';
+              audioPath = null;
+            }
+          }
+        } catch (error) {
+          _isRecording = false;
+          audioWarning = 'Video saved, but audio finalization failed: $error';
+        }
+      }
+
       final temporaryFile = await controller.stopVideoRecording();
       await _stopPersonDetectionStream(controller: controller);
-      final directory = await getApplicationDocumentsDirectory();
-      final videoDirectory = Directory('${directory.path}/recordings/videos');
-      await videoDirectory.create(recursive: true);
-      final destination = '${videoDirectory.path}/object-lock-${DateTime.now().millisecondsSinceEpoch}.mp4';
-      final savedFile = await File(temporaryFile.path).copy(destination);
+      if (session == null) {
+        throw StateError('Recording session metadata is missing.');
+      }
+      final savedFile = await File(temporaryFile.path).copy(session.videoPath);
       if (!await savedFile.exists() || await savedFile.length() == 0) {
         throw FileSystemException('Recorded video is missing or empty.', savedFile.path);
       }
+
+      final metadataFile = File(session.metadataPath);
+      final metadata = <String, Object?>{
+        'recordingId': session.id,
+        'videoFile': savedFile.path,
+        'audioFile': audioPath,
+        'videoStoppedAt': DateTime.now().toIso8601String(),
+        'audioStatus': audioPath == null ? 'unavailable' : 'saved',
+      };
+      await metadataFile.writeAsString(jsonEncode(metadata));
+
       var galleryMessage = 'Video saved locally, but not yet added to Gallery.';
       try {
         await Gal.putVideo(savedFile.path, album: 'Object Lock AI');
-        galleryMessage = 'Video saved to the Object Lock AI album in Gallery.';
+        galleryMessage = 'Video saved to Gallery.';
       } catch (galleryError) {
-        galleryMessage = 'Video saved inside the app, but Gallery export failed: $galleryError';
+        galleryMessage = 'Video saved in the app, but Gallery export failed: $galleryError';
       }
       try {
         await File(temporaryFile.path).delete();
@@ -677,13 +791,31 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       if (!mounted) return;
       setState(() {
         _isVideoRecording = false;
+        _isRecording = false;
         _lastVideoPath = savedFile.path;
-        _videoMessage = galleryMessage;
+        _lastAudioPath = audioPath;
+        _lastRecordingPath = audioPath;
+        _videoMessage = audioWarning == null
+            ? (audioPath == null ? '$galleryMessage Audio was not saved.' : '$galleryMessage Separate M4A audio saved.')
+            : '$galleryMessage $audioWarning';
       });
     } catch (error) {
       if (!mounted) return;
-      setState(() => _videoMessage = 'Could not save video: $error');
+      setState(() {
+        _isRecording = false;
+        if (audioPath != null) _lastAudioPath = audioPath;
+        _videoMessage = 'Could not finalize the recording: $error';
+      });
     } finally {
+      if (_isRecording) {
+        try {
+          final path = await _recorder.stop();
+          if (path != null) _lastAudioPath = path;
+        } catch (_) {
+          // Audio may already have been stopped by the platform.
+        }
+      }
+      _isRecording = false;
       if (mounted) {
         setState(() {
           _isVideoBusy = false;
@@ -703,79 +835,6 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       }
       await _initializeCameraNow(requestedIndex: nextIndex);
     });
-  }
-
-  Future<void> _startRecording() async {
-    if (_isBusy || _isRecording) return;
-    setState(() {
-      _isBusy = true;
-      _message = null;
-    });
-
-    try {
-      final hasPermission = await _recorder.hasPermission();
-      if (!hasPermission) {
-        throw Exception('Microphone permission was not granted.');
-      }
-
-      final directory = await getApplicationDocumentsDirectory();
-      final audioDirectory = Directory('${directory.path}/recordings');
-      await audioDirectory.create(recursive: true);
-      final filePath =
-          '${audioDirectory.path}/object-lock-${DateTime.now().millisecondsSinceEpoch}.m4a';
-
-      await _recorder.start(
-        const RecordConfig(encoder: AudioEncoder.aacLc),
-        path: filePath,
-      );
-
-      if (!mounted) return;
-      setState(() {
-        _isRecording = true;
-        _isAudioPaused = false;
-        _lastRecordingPath = filePath;
-        _message = 'Recording microphone audio on this device.';
-      });
-    } catch (error) {
-      if (!mounted) return;
-      setState(() => _message = 'Could not start recording: $error');
-    } finally {
-      if (mounted) setState(() => _isBusy = false);
-    }
-  }
-
-  Future<void> _stopRecording() async {
-    if (_isBusy || !_isRecording) return;
-    setState(() => _isBusy = true);
-    try {
-      final path = await _recorder.stop();
-      if (!mounted) return;
-      setState(() {
-        _isRecording = false;
-        _isAudioPaused = false;
-        _lastRecordingPath = path ?? _lastRecordingPath;
-        _message = path == null
-            ? 'Recording stopped. No file path was returned.'
-            : 'Recording saved on this device.';
-      });
-    } catch (error) {
-      if (!mounted) return;
-      setState(() => _message = 'Could not stop recording: $error');
-    } finally {
-      if (mounted) setState(() => _isBusy = false);
-    }
-  }
-
-  Future<void> _pauseOrResumeRecording() async {
-    if (_isBusy || !_isRecording) return;
-    setState(() => _isBusy = true);
-    try {
-      if (_isAudioPaused) { await _recorder.resume(); } else { await _recorder.pause(); }
-      if (!mounted) return;
-      setState(() => _isAudioPaused = !_isAudioPaused);
-    } catch (error) {
-      if (mounted) setState(() => _message = 'Could not change microphone state: $error');
-    } finally { if (mounted) setState(() => _isBusy = false); }
   }
 
   Future<void> _setZoom(double value) async {
@@ -833,6 +892,16 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                 title: const Text('Torch / flash'), value: _flashEnabled,
                 onChanged: (value) async { await _toggleFlash(); setSheetState(() {}); },
               ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Automatically record separate audio'),
+                subtitle: const Text('Save microphone sound as a matching M4A file.'),
+                value: _automaticAudioRecording,
+                onChanged: (value) async {
+                  await _setAutomaticAudioRecording(value);
+                  setSheetState(() {});
+                },
+              ),
               if (_cameraControlMessage != null) Text(_cameraControlMessage!, style: const TextStyle(color: Colors.orangeAccent)),
               const SizedBox(height: 8),
               Text('Detection: ${_detectionMessage ?? 'Initializing'}', maxLines: 2, overflow: TextOverflow.ellipsis),
@@ -843,8 +912,112 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     );
   }
 
+  Future<void> _loadAudioPreference() async {
+    try {
+      final directory = await getApplicationSupportDirectory();
+      final file = File('${directory.path}/camera-audio-enabled.txt');
+      if (!await file.exists()) return;
+      final enabled = (await file.readAsString()).trim() == 'true';
+      if (mounted) setState(() => _automaticAudioRecording = enabled);
+    } catch (_) {
+      // Keep the safe, user-visible default: automatic audio is enabled.
+    }
+  }
+
+  Future<void> _setAutomaticAudioRecording(bool enabled) async {
+    setState(() => _automaticAudioRecording = enabled);
+    try {
+      final directory = await getApplicationSupportDirectory();
+      await File('${directory.path}/camera-audio-enabled.txt')
+          .writeAsString(enabled ? 'true' : 'false');
+    } catch (error) {
+      if (mounted) {
+        setState(() => _cameraControlMessage = 'Could not save audio setting: $error');
+      }
+    }
+  }
+
+  void _showShareOptions() {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF10152B),
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text('Share recording', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+              if (_lastVideoPath != null)
+                ListTile(
+                  leading: const Icon(Icons.videocam_outlined),
+                  title: const Text('Video only (silent)'),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    unawaited(_shareRecording(includeVideo: true, includeAudio: false));
+                  },
+                ),
+              if (_lastAudioPath != null)
+                ListTile(
+                  leading: const Icon(Icons.graphic_eq),
+                  title: const Text('Audio only (M4A)'),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    unawaited(_shareRecording(includeVideo: false, includeAudio: true));
+                  },
+                ),
+              if (_lastVideoPath != null && _lastAudioPath != null)
+                ListTile(
+                  leading: const Icon(Icons.attach_file),
+                  title: const Text('Both files together'),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    unawaited(_shareRecording(includeVideo: true, includeAudio: true));
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _shareRecording({
+    required bool includeVideo,
+    required bool includeAudio,
+  }) async {
+    final files = <XFile>[];
+    if (includeVideo && _lastVideoPath != null &&
+        await File(_lastVideoPath!).exists()) {
+      files.add(XFile(_lastVideoPath!));
+    }
+    if (includeAudio && _lastAudioPath != null &&
+        await File(_lastAudioPath!).exists()) {
+      files.add(XFile(_lastAudioPath!));
+    }
+    if (files.isEmpty) {
+      if (mounted) setState(() => _videoMessage = 'The selected recording file is not available.');
+      return;
+    }
+    try {
+      await SharePlus.instance.share(
+        ShareParams(files: files, title: 'Share Object Lock recording'),
+      );
+    } catch (error) {
+      if (mounted) setState(() => _videoMessage = 'Could not open the share sheet: $error');
+    }
+  }
+
   Future<void> _disposeRecorder() async {
-    if (_isRecording) await _recorder.stop();
+    if (_isRecording) {
+      try {
+        await _recorder.stop();
+      } catch (_) {
+        // The recorder may already have stopped during lifecycle teardown.
+      }
+    }
     await _recorder.dispose();
   }
 
@@ -1137,29 +1310,22 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                               ),
                             ],
                           ),
-                          const SizedBox(height: 8),
-                          Container(height: 1, color: Colors.white.withValues(alpha: 0.12)),
-                          const SizedBox(height: 6),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                            children: [
-                              _glassIconButton(
-                                icon: _isRecording ? Icons.mic : Icons.mic_none,
-                                tooltip: 'Start microphone recording',
-                                onPressed: _isBusy || _isRecording ? null : _startRecording,
-                                color: _isRecording ? Colors.redAccent : null,
+                          if (_lastVideoPath != null || _lastAudioPath != null) ...[
+                            const SizedBox(height: 8),
+                            SizedBox(
+                              width: double.infinity,
+                              child: OutlinedButton.icon(
+                                onPressed: _showShareOptions,
+                                icon: const Icon(Icons.share_outlined, size: 18),
+                                label: const Text('Share saved recording'),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: Colors.white,
+                                  side: BorderSide(color: Colors.white.withValues(alpha: 0.24)),
+                                  visualDensity: VisualDensity.compact,
+                                ),
                               ),
-                              _glassIconButton(
-                                icon: _isAudioPaused ? Icons.play_arrow : Icons.pause,
-                                tooltip: _isAudioPaused ? 'Resume microphone recording' : 'Pause microphone recording',
-                                onPressed: _isBusy || !_isRecording ? null : _pauseOrResumeRecording,
-                              ),
-                              _glassIconButton(
-                                icon: Icons.stop_circle_outlined, tooltip: 'Stop microphone recording',
-                                onPressed: _isBusy || !_isRecording ? null : _stopRecording,
-                              ),
-                            ],
-                          ),
+                            ),
+                          ],
                           if (_videoMessage != null || _message != null || _cameraControlMessage != null) ...[
                             const SizedBox(height: 7),
                             Text(
@@ -1172,7 +1338,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                             Padding(
                               padding: const EdgeInsets.only(top: 5),
                               child: Text(
-                                'Frames: ${_videoFramesReceived}  •  analyzed: ${_videoFramesProcessed}  •  errors: ${_videoFrameErrors}',
+                                'Frames: $_videoFramesReceived  •  analyzed: $_videoFramesProcessed  •  errors: $_videoFrameErrors',
                                 style: const TextStyle(fontSize: 10, color: Colors.white60),
                               ),
                             ),

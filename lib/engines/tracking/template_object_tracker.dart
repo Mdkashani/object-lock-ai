@@ -96,10 +96,10 @@ class TemplateObjectTracker {
     final oldLeft = (previous.left * width).round();
     final oldTop = (previous.top * height).round();
     final radius = (width < height ? width : height) * searchRadiusFraction;
-    final minX = (oldLeft - radius).round().clamp(0, width - _templateWidth);
-    final maxX = (oldLeft + radius).round().clamp(0, width - _templateWidth);
-    final minY = (oldTop - radius).round().clamp(0, height - _templateHeight);
-    final maxY = (oldTop + radius).round().clamp(0, height - _templateHeight);
+    final minX = (oldLeft - radius).round().clamp(0, width - _templateWidth).toInt();
+    final maxX = (oldLeft + radius).round().clamp(0, width - _templateWidth).toInt();
+    final minY = (oldTop - radius).round().clamp(0, height - _templateHeight).toInt();
+    final maxY = (oldTop + radius).round().clamp(0, height - _templateHeight).toInt();
 
     var bestError = double.infinity;
     var bestX = oldLeft;
@@ -118,10 +118,10 @@ class TemplateObjectTracker {
       }
     }
 
-    final refineMinX = (bestX - coarseStep).clamp(minX, maxX);
-    final refineMaxX = (bestX + coarseStep).clamp(minX, maxX);
-    final refineMinY = (bestY - coarseStep).clamp(minY, maxY);
-    final refineMaxY = (bestY + coarseStep).clamp(minY, maxY);
+    final refineMinX = (bestX - coarseStep).clamp(minX, maxX).toInt();
+    final refineMaxX = (bestX + coarseStep).clamp(minX, maxX).toInt();
+    final refineMinY = (bestY - coarseStep).clamp(minY, maxY).toInt();
+    final refineMaxY = (bestY + coarseStep).clamp(minY, maxY).toInt();
     for (var y = refineMinY; y <= refineMaxY; y++) {
       for (var x = refineMinX; x <= refineMaxX; x++) {
         final error = _compare(

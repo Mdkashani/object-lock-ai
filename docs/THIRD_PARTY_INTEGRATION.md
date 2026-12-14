@@ -133,6 +133,15 @@ The luma motion analyzer runs on the Y plane with median brightness-offset compe
 - Video export uses the `gal` Flutter package to publish the finalized MP4 to the Android Gallery album `Object Lock AI`, while retaining the app-private copy. The UI distinguishes local-save success from gallery-export failure.
 - Recording diagnostics count callback frames received, inference frames completed, and inference errors. These counters are intended to establish whether a physical device delivers frames through `startVideoRecording(onAvailable:)`; they do not themselves prove callback reliability.
 
+## Generic object lock
+
+- EfficientDet-Lite0 is configured for its COCO object categories rather than a person-only allowlist. Same-category overlapping detections are reduced with non-maximum suppression before tracking.
+- Detected objects retain their category label and are associated only with tracks of the same category. Track boxes use temporal interpolation to reduce frame-to-frame jitter.
+- A tap on a detected object initializes a visual template from that object's region. A tap outside detections initializes a small image-region template, so selection is not gated on semantic recognition.
+- The visual ROI tracker searches the raw camera luma plane near the last position and maps the resulting rectangle back into the upright preview coordinate space.
+- The selected target is rendered as one distinct lock overlay; its regular detector outline is hidden to avoid drawing two boxes around the same selection.
+- The template tracker is a lightweight appearance-matching fallback. It is not license-plate OCR, does not identify object meaning, and cannot promise recovery after long occlusion, abrupt scale changes, or a similar-looking object entering the search area. Physical-device tuning is still required.
+
 ## Explicitly not implemented or claimed
 
 - Full ByteTrack implementation, Kalman filtering, or appearance embeddings.

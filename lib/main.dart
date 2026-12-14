@@ -11,8 +11,10 @@ import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
 import 'engines/detection/efficientdet_person_detector.dart';
+import 'core/geometry/normalized_rect.dart';
 import 'engines/motion/motion_analyzer.dart';
 import 'engines/tracking/multi_person_tracker.dart';
+import 'engines/tracking/template_object_tracker.dart';
 import 'features/live_camera/camera_session_state.dart';
 import 'features/live_camera/camera_operation_queue.dart';
 import 'features/live_camera/camera_lifecycle_policy.dart';
@@ -54,6 +56,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   final CameraOperationQueue _cameraOperations = CameraOperationQueue();
   final EfficientDetPersonDetector _personDetector = EfficientDetPersonDetector();
   final MultiPersonTracker _personTracker = MultiPersonTracker();
+  final TemplateObjectTracker _objectTracker = TemplateObjectTracker();
   final FrameProcessingGate _frameGate = FrameProcessingGate();
   final FrameProcessingGate _motionFrameGate = FrameProcessingGate(
     minimumInterval: const Duration(milliseconds: 150),
@@ -64,6 +67,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   Future<void>? _processingFrame;
   List<TrackedPerson> _trackedPeople = const [];
   int? _selectedTrackId;
+  NormalizedRect? _selectedTargetBox;
+  bool _targetTrackingLost = false;
+  CameraImage? _latestCameraFrame;
   Size? _detectionImageSize;
   String? _detectionMessage = 'Preparing on-device person detector…';
   String _motionMessage = 'Motion analysis is initializing.';
@@ -112,6 +118,10 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     _lastMotionUiUpdateMs = -1;
     _trackedPeople = const [];
     _selectedTrackId = null;
+    _selectedTargetBox = null;
+    _targetTrackingLost = false;
+    _objectTracker.clear();
+    _latestCameraFrame = null;
     _detectionImageSize = null;
     if (!mounted || generation != _cameraGeneration) return;
 
@@ -286,6 +296,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       return;
     }
 
+    _latestCameraFrame = image;
     if (fromVideoRecording) {
       _videoFramesReceived++;
       if (mounted && (_videoFramesReceived == 1 || _videoFramesReceived % 10 == 0)) {
@@ -368,6 +379,27 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     bool fromVideoRecording = false,
   }) async {
     try {
+      final selectedTarget = _selectedTargetBox;
+      if (selectedTarget != null && image.planes.isNotEmpty) {
+        final plane = image.planes.first;
+        final trackedTarget = _objectTracker.update(
+          luma: plane.bytes,
+          width: image.width,
+          height: image.height,
+          rowStride: plane.bytesPerRow,
+          pixelStride: plane.bytesPerPixel ?? 1,
+        );
+        if (mounted && generation == _detectionGeneration) {
+          setState(() {
+            if (trackedTarget == null) {
+              _targetTrackingLost = true;
+            } else {
+              _selectedTargetBox = trackedTarget;
+              _targetTrackingLost = false;
+            }
+          });
+        }
+      }
       final camera = controller.description;
       final rotation = rotationForFrame(
         width: image.width,
@@ -421,22 +453,78 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
 
   void _selectPersonAt(Offset position, Size viewSize) {
     final imageSize = _detectionImageSize;
-    if (imageSize == null || !_cameraState.isReady) return;
-    final selected = hitTestTrackedPerson(
+    final frame = _latestCameraFrame;
+    final controller = _cameraController;
+    if (imageSize == null ||
+        frame == null ||
+        frame.planes.isEmpty ||
+        controller == null ||
+        !_cameraState.isReady) {
+      return;
+    }
+
+    final isFrontCamera = _cameras.isNotEmpty &&
+        _cameras[_activeCameraIndex].lensDirection == CameraLensDirection.front;
+    final selectedPersonId = hitTestTrackedPerson(
       people: _trackedPeople,
       position: position,
       imageSize: imageSize,
       viewSize: viewSize,
-      mirror: _cameras.isNotEmpty &&
-          _cameras[_activeCameraIndex].lensDirection ==
-              CameraLensDirection.front,
+      mirror: isFrontCamera,
     );
-    if (selected == _selectedTrackId) return;
+    final selectedPerson = selectedPersonId == null
+        ? null
+        : _trackedPeople.where((person) => person.trackId == selectedPersonId)
+            .firstOrNull;
+
+    // Invert the same center-crop transform used by CameraPreview and the
+    // overlay, then create a small ROI when the tap is not on a detected person.
+    final scale = (viewSize.width / imageSize.width) >
+            (viewSize.height / imageSize.height)
+        ? viewSize.width / imageSize.width
+        : viewSize.height / imageSize.height;
+    final offsetX = (viewSize.width - imageSize.width * scale) / 2;
+    final offsetY = (viewSize.height - imageSize.height * scale) / 2;
+    var imageX = (position.dx - offsetX) / scale;
+    final imageY = (position.dy - offsetY) / scale;
+    if (isFrontCamera) imageX = imageSize.width - imageX;
+    final normalizedX = (imageX / imageSize.width).clamp(0.0, 1.0);
+    final normalizedY = (imageY / imageSize.height).clamp(0.0, 1.0);
+
+    final target = selectedPerson?.detection.box ??
+        (() {
+          final sidePixels = (imageSize.width < imageSize.height
+                  ? imageSize.width
+                  : imageSize.height) *
+              0.16;
+          final halfWidth = sidePixels / imageSize.width / 2;
+          final halfHeight = sidePixels / imageSize.height / 2;
+          return NormalizedRect.fromLTRB(
+            normalizedX - halfWidth,
+            normalizedY - halfHeight,
+            normalizedX + halfWidth,
+            normalizedY + halfHeight,
+          );
+        })();
+
+    final plane = frame.planes.first;
+    final locked = _objectTracker.select(
+      luma: plane.bytes,
+      width: frame.width,
+      height: frame.height,
+      rowStride: plane.bytesPerRow,
+      pixelStride: plane.bytesPerPixel ?? 1,
+      target: target,
+    );
     setState(() {
-      _selectedTrackId = selected;
-      _detectionMessage = selected == null
-          ? 'Selection cleared.'
-          : 'Selected tracked person ID $selected.';
+      _selectedTrackId = selectedPersonId;
+      _selectedTargetBox = locked;
+      _targetTrackingLost = locked == null;
+      _detectionMessage = locked == null
+          ? 'Could not initialize visual lock. Tap a larger visible area.'
+          : selectedPersonId == null
+              ? 'Visual target locked. Tracking the tapped image region.'
+              : 'Person and visual target locked • ID $selectedPersonId.';
     });
   }
 
@@ -778,6 +866,8 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                                     _cameras[_activeCameraIndex].lensDirection ==
                                         CameraLensDirection.front,
                                 selectedTrackId: _selectedTrackId,
+                                selectedTargetBox: _selectedTargetBox,
+                                targetTrackingLost: _targetTrackingLost,
                               ),
                               child: const SizedBox.expand(),
                             ),

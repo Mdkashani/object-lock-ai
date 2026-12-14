@@ -275,7 +275,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        _detectionMessage = 'Person detector unavailable: $error';
+        _detectionMessage = 'Object detector unavailable: $error';
       });
     }
   }

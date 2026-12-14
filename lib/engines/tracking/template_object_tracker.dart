@@ -104,7 +104,7 @@ class TemplateObjectTracker {
     var bestError = double.infinity;
     var bestX = oldLeft;
     var bestY = oldTop;
-    final coarseStep = (radius / 12).floor().clamp(1, 32);
+    final coarseStep = (radius / 12).floor().clamp(1, 32).toInt();
     for (var y = minY; y <= maxY; y += coarseStep) {
       for (var x = minX; x <= maxX; x += coarseStep) {
         final error = _compare(

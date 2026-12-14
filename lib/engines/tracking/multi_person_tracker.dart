@@ -8,6 +8,7 @@ class PersonDetection {
   PersonDetection({
     required this.box,
     required this.confidence,
+    this.label = 'person',
   }) {
     if (!confidence.isFinite || confidence < 0 || confidence > 1) {
       throw ArgumentError.value(confidence, 'confidence', 'Must be in [0, 1].');
@@ -16,6 +17,7 @@ class PersonDetection {
 
   final NormalizedRect box;
   final double confidence;
+  final String label;
 }
 
 /// A detection associated with a short-lived, camera-session track ID.
@@ -41,11 +43,13 @@ class _Track {
     required this.id,
     required this.box,
     required this.lastSeenMs,
+    required this.label,
   });
 
   final int id;
   NormalizedRect box;
   int lastSeenMs;
+  final String label;
 }
 
 /// Detector-agnostic, single-camera multi-person tracker based on IoU.
@@ -140,7 +144,8 @@ class MultiPersonTracker {
 
         for (final trackId in unmatchedTrackIds) {
           final score = _intersectionOverUnion(detection.box, _tracks[trackId]!.box);
-          if (score > 0 && score >= minimumIou && score > bestIou) {
+          if (_tracks[trackId]!.label == detection.label &&
+              score > 0 && score >= minimumIou && score > bestIou) {
             bestIou = score;
             bestTrackId = trackId;
           }
@@ -153,6 +158,7 @@ class MultiPersonTracker {
             id: id,
             box: detection.box,
             lastSeenMs: timestampMs,
+            label: detection.label,
           );
           output.add((
             originalIndex,
@@ -172,6 +178,7 @@ class MultiPersonTracker {
               detection: PersonDetection(
                 box: stableBox,
                 confidence: detection.confidence,
+                label: detection.label,
               ),
               iou: bestIou,
             ),

@@ -31,7 +31,7 @@ class EfficientDetPersonDetector {
   }) async {
     final detector = _resource.value;
     if (detector == null || !detector.isReady) {
-      throw StateError('Person detector is not initialized.');
+      throw StateError('Object detector is not initialized.');
     }
 
     final objects = await detector.detectFromCameraImage(

@@ -125,7 +125,7 @@ class TemplateObjectTracker {
     for (var y = refineMinY; y <= refineMaxY; y++) {
       for (var x = refineMinX; x <= refineMaxX; x++) {
         final error = _compare(
-          template, luma, width, rowStride, pixelStride, x, y,
+          template, luma, rowStride, pixelStride, x, y,
         );
         if (error < bestError) {
           bestError = error;

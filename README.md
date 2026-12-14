@@ -5,14 +5,14 @@ Android-first, offline-first camera analysis application. The current developmen
 ## Current implementation
 
 - Flutter Android application with live camera preview, back-camera preference, and front/back switching when available.
-- On-device EfficientDet-Lite0 person detection from the live YUV420 camera stream.
+- On-device EfficientDet-Lite0 object detection across the 80 COCO classes from the live YUV420 camera stream.
 - Detector runs through the object_detection package's background isolate; camera-frame conversion, orientation compensation, and downscaling are performed off the UI thread.
 - Live bounding-box overlay uses the detector's post-rotation coordinate space and cover-fit mapping, including front-camera mirroring.
-- Tap-to-select tracked people using the same cover-fit and front-camera mirror transform as the overlay; selected targets receive a distinct highlight.
+- Tap-to-select detected objects using the same cover-fit and front-camera mirror transform as the overlay; when a tap misses a model detection, a detector-independent visual ROI tracker locks the tapped image region.
 - Video recordings are copied to app-private storage and exported to the Android Gallery in the `Object Lock AI` album. The UI reports gallery-export failures separately from local-save success.
 - During video recording, the app displays received, analyzed, and failed frame counts to diagnose device-specific `onAvailable` callback behavior.
 - Frame processing is bounded to one in-flight frame with a minimum 150 ms interval.
-- Project-owned multi-person tracker with high-confidence association first and low-confidence recovery second.
+- Project-owned multi-object tracker with category-aware association, high-confidence matching first, low-confidence recovery second, duplicate-box suppression, and temporal box smoothing.
 - Low-confidence detections can recover an existing track but cannot create a new track.
 - Temporary per-session Track IDs, one-to-one assignment, short missing-frame retention, stale-track expiry, and monotonic timestamp validation.
 - Silent MP4 video recording with the camera's `startVideoRecording(onAvailable:)` callback delivering frames during recording. EfficientDet-Lite0 person detection and luma motion analysis continue while the MP4 is being written.

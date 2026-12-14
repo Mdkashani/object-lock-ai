@@ -108,8 +108,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    unawaited(_loadAudioPreference());
-    unawaited(_initializeCamera());
+    unawaited(_initializeApp());
   }
 
   Future<void> _initializeCamera({int? requestedIndex}) =>
@@ -777,22 +776,27 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         throw FileSystemException('Recorded video is missing or empty.', savedFile.path);
       }
 
-      final metadataFile = File(session.metadataPath);
-      final decodedMetadata = await metadataFile.exists()
-          ? jsonDecode(await metadataFile.readAsString())
-          : null;
-      final metadata = decodedMetadata is Map
-          ? Map<String, dynamic>.from(decodedMetadata)
-          : <String, dynamic>{};
-      metadata.addAll({
-        'recordingId': session.id,
-        'videoFile': savedFile.path,
-        'audioFile': audioPath,
-        'videoStoppedAt': DateTime.now().toIso8601String(),
-        'audioStoppedAt': audioStoppedAt?.toIso8601String(),
-        'audioStatus': audioPath == null ? 'unavailable' : 'saved',
-      });
-      await metadataFile.writeAsString(jsonEncode(metadata));
+      var metadataWarning;
+      try {
+        final metadataFile = File(session.metadataPath);
+        final decodedMetadata = await metadataFile.exists()
+            ? jsonDecode(await metadataFile.readAsString())
+            : null;
+        final metadata = decodedMetadata is Map
+            ? Map<String, dynamic>.from(decodedMetadata)
+            : <String, dynamic>{};
+        metadata.addAll({
+          'recordingId': session.id,
+          'videoFile': savedFile.path,
+          'audioFile': audioPath,
+          'videoStoppedAt': DateTime.now().toIso8601String(),
+          'audioStoppedAt': audioStoppedAt?.toIso8601String(),
+          'audioStatus': audioPath == null ? 'unavailable' : 'saved',
+        });
+        await metadataFile.writeAsString(jsonEncode(metadata));
+      } catch (error) {
+        metadataWarning = 'Recording metadata could not be finalized: $error';
+      }
 
       var galleryMessage = 'Video saved locally, but not yet added to Gallery.';
       try {
@@ -814,9 +818,12 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         _lastAudioPath = audioPath;
         _lastRecordingPath = audioPath;
         _activeRecordingSession = null;
-        _videoMessage = audioWarning == null
-            ? (audioPath == null ? '$galleryMessage Audio was not saved.' : '$galleryMessage Separate M4A audio saved.')
-            : '$galleryMessage $audioWarning';
+        _videoMessage = [
+          galleryMessage,
+          if (audioPath == null) 'Audio was not saved.' else 'Separate M4A audio saved.',
+          if (audioWarning != null) audioWarning,
+          if (metadataWarning != null) metadataWarning,
+        ].join(' ');
       });
     } catch (error) {
       if (!mounted) return;
@@ -930,6 +937,11 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         ),
       ),
     );
+  }
+
+  Future<void> _initializeApp() async {
+    await _loadAudioPreference();
+    if (mounted) await _initializeCamera();
   }
 
   Future<void> _loadAudioPreference() async {
@@ -1302,7 +1314,10 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                               style: const TextStyle(fontSize: 11, color: Colors.white70),
                             )),
                             if (_isVideoRecording)
-                              const Text('● REC', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.w800)),
+                              Text(
+                                _isRecording ? '● REC • MIC' : '● REC • VIDEO',
+                                style: const TextStyle(color: Colors.redAccent, fontWeight: FontWeight.w800),
+                              ),
                           ]),
                           Padding(
                             padding: const EdgeInsets.only(top: 3, bottom: 8),

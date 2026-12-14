@@ -48,6 +48,27 @@ void main() {
       expect(result.map((person) => person.trackId).toSet(), {1, 2});
     });
 
+    test('does not associate different object categories to one track', () {
+      final tracker = MultiPersonTracker(minimumIou: 0.1);
+      final first = tracker.update([
+        PersonDetection(
+          box: box(0.1, 0.1, 0.4, 0.6),
+          confidence: 0.95,
+          label: 'person',
+        ),
+      ], timestampMs: 1000);
+      final second = tracker.update([
+        PersonDetection(
+          box: box(0.11, 0.1, 0.41, 0.6),
+          confidence: 0.95,
+          label: 'car',
+        ),
+      ], timestampMs: 1100);
+
+      expect(first.single.trackId, 1);
+      expect(second.single.trackId, 2);
+    });
+
     test('does not reuse a track for two detections in the same frame', () {
       final tracker = MultiPersonTracker(minimumIou: 0.1);
       tracker.update([

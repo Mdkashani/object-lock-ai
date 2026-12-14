@@ -44,6 +44,9 @@ class PersonOverlayPainter extends CustomPainter {
     canvas.save();
     canvas.clipRect(Offset.zero & size);
     for (final person in people) {
+      if (person.trackId == selectedTrackId && selectedTargetBox != null) {
+        continue;
+      }
       final box = person.detection.box;
       final topLeft = transform.map(
         box.left * imageSize.width,

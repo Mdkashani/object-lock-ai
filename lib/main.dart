@@ -706,7 +706,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         _isVideoRecording = true;
         _isRecording = audioStarted;
         _activeRecordingSession = session;
-        _lastRecordingPath = audioStarted ? session.audioPath : null;
+        _lastRecordingPath = audioStarted ? session?.audioPath : null;
         _videoMessage = microphoneWarning ??
             (audioStarted
                 ? 'Video and separate M4A audio are recording.'

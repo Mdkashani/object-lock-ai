@@ -20,12 +20,12 @@ void main() {
     await tester.pumpWidget(const ObjectLockApp());
     await tester.pump();
 
+    // Recording controls are icon buttons with tooltips, not visible text labels.
     expect(find.text('Start recording'), findsNothing);
     expect(find.text('Stop recording'), findsNothing);
     expect(find.text('Microphone recording is off'), findsNothing);
-    expect(find.text('VIDEO RECORDING OFF'), findsOneWidget);
-    expect(find.text('Start video recording'), findsOneWidget);
-    expect(find.text('Stop video recording'), findsNothing);
+    expect(find.byTooltip('Start video'), findsOneWidget);
+    expect(find.byTooltip('Stop video'), findsNothing);
     expect(find.byTooltip('Camera settings'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

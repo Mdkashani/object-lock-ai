@@ -2,12 +2,11 @@ import 'dart:typed_data';
 
 import '../../core/geometry/normalized_rect.dart';
 
-/// Lightweight, detector-independent visual tracker for a user-selected ROI.
+/// Detector-independent local visual tracker for a user-selected image region.
 ///
-/// It stores a grayscale appearance template and searches for the best match
-/// near the last known location. This is a fallback tracker for arbitrary
-/// objects; it does not provide semantic recognition or guaranteed
-/// re-identification after long occlusion.
+/// The tracker matches a grayscale appearance template near its last location.
+/// It is suitable as a lightweight arbitrary-ROI fallback, not as guaranteed
+/// semantic recognition or long-occlusion re-identification.
 class TemplateObjectTracker {
   TemplateObjectTracker({
     this.templateGridSize = 8,
@@ -23,7 +22,10 @@ class TemplateObjectTracker {
     if (!maximumMeanAbsoluteError.isFinite ||
         maximumMeanAbsoluteError < 0 ||
         maximumMeanAbsoluteError > 255) {
-      throw ArgumentError.value(maximumMeanAbsoluteError, 'maximumMeanAbsoluteError');
+      throw ArgumentError.value(
+        maximumMeanAbsoluteError,
+        'maximumMeanAbsoluteError',
+      );
     }
   }
 
@@ -89,9 +91,7 @@ class TemplateObjectTracker {
     final previous = _target;
     if (template == null || previous == null) return null;
     _validateFrame(luma, width, height, rowStride, pixelStride);
-    if (width != _frameWidth || height != _frameHeight) {
-      return null;
-    }
+    if (width != _frameWidth || height != _frameHeight) return null;
 
     final oldLeft = (previous.left * width).round();
     final oldTop = (previous.top * height).round();
@@ -108,12 +108,7 @@ class TemplateObjectTracker {
     for (var y = minY; y <= maxY; y += coarseStep) {
       for (var x = minX; x <= maxX; x += coarseStep) {
         final error = _compare(
-          template,
-          luma,
-          rowStride,
-          pixelStride,
-          x,
-          y,
+          template, luma, width, rowStride, pixelStride, x, y,
         );
         if (error < bestError) {
           bestError = error;
@@ -129,7 +124,9 @@ class TemplateObjectTracker {
     final refineMaxY = (bestY + coarseStep).clamp(minY, maxY);
     for (var y = refineMinY; y <= refineMaxY; y++) {
       for (var x = refineMinX; x <= refineMaxX; x++) {
-        final error = _compare(template, luma, width, rowStride, pixelStride, x, y);
+        final error = _compare(
+          template, luma, width, rowStride, pixelStride, x, y,
+        );
         if (error < bestError) {
           bestError = error;
           bestX = x;
@@ -138,9 +135,7 @@ class TemplateObjectTracker {
       }
     }
 
-    if (bestError > maximumMeanAbsoluteError) {
-      return null;
-    }
+    if (bestError > maximumMeanAbsoluteError) return null;
 
     final next = NormalizedRect.fromLTRB(
       bestX / width,
@@ -206,14 +201,16 @@ class TemplateObjectTracker {
   void _validateFrame(
     Uint8List luma,
     int width,
+    int height,
     int rowStride,
     int pixelStride,
   ) {
     if (width <= 0 ||
         height <= 0 ||
-        rowStride < width * pixelStride ||
         pixelStride <= 0 ||
-        luma.length < (height - 1) * rowStride + (width - 1) * pixelStride + 1) {
+        rowStride < width * pixelStride ||
+        luma.length < (height - 1) * rowStride +
+            (width - 1) * pixelStride + 1) {
       throw ArgumentError('Invalid luma frame dimensions or strides.');
     }
   }

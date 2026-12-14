@@ -67,7 +67,7 @@ class PersonOverlayPainter extends CustomPainter {
 
       final label = TextPainter(
         text: TextSpan(
-          text: '${isSelected ? 'SELECTED • ' : ''}ID ${person.trackId}  ${(person.detection.confidence * 100).round()}%',
+          text: '${isSelected ? 'SELECTED • ' : ''}${person.detection.label.toUpperCase()} • ID ${person.trackId}  ${(person.detection.confidence * 100).round()}%',
           style: const TextStyle(
             color: Colors.white,
             fontSize: 12,

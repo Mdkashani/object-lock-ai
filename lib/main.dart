@@ -76,6 +76,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   CameraImage? _latestCameraFrame;
   Size? _detectionImageSize;
   String? _detectionMessage = 'Preparing on-device object detector…';
+  String _motionMessage = 'Motion analysis is initializing.';
   int _detectionGeneration = 0;
   int _lastMotionUiUpdateMs = -1;
 
@@ -99,11 +100,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   int _videoFramesReceived = 0;
   int _videoFramesProcessed = 0;
   int _videoFrameErrors = 0;
-  bool _isBusy = false;
   String? _lastVideoPath;
   String? _videoMessage;
   String? _lastRecordingPath;
-  String? _message;
 
   @override
   void initState() {
@@ -612,6 +611,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     setState(() {
       _isVideoBusy = true;
       _videoMessage = null;
+      _lastVideoPath = null;
+      _lastAudioPath = null;
+      _lastRecordingPath = null;
     });
 
     var microphonePermissionGranted = false;
@@ -691,7 +693,14 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         'audioStartedAt': audioStartedAt?.toIso8601String(),
         'audioStartOffsetMs': audioStartedAt?.difference(videoStartedAt).inMilliseconds,
       };
-      await File(session.metadataPath).writeAsString(jsonEncode(metadata));
+      try {
+        await File(session.metadataPath).writeAsString(jsonEncode(metadata));
+      } catch (error) {
+        microphoneWarning = [
+          if (microphoneWarning != null) microphoneWarning,
+          'Recording metadata could not be saved: $error',
+        ].join(' ');
+      }
 
       if (!mounted) return;
       setState(() {
@@ -737,12 +746,14 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     setState(() => _isVideoBusy = true);
     String? audioPath;
     String? audioWarning;
+    DateTime? audioStoppedAt;
     try {
       final session = _activeRecordingSession;
       if (_isRecording) {
         try {
           audioPath = await _recorder.stop() ?? _lastRecordingPath;
           _isRecording = false;
+          audioStoppedAt = DateTime.now();
           if (audioPath != null) {
             final audioFile = File(audioPath);
             if (!await audioFile.exists() || await audioFile.length() == 0) {
@@ -767,13 +778,20 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       }
 
       final metadataFile = File(session.metadataPath);
-      final metadata = <String, Object?>{
+      final decodedMetadata = await metadataFile.exists()
+          ? jsonDecode(await metadataFile.readAsString())
+          : null;
+      final metadata = decodedMetadata is Map
+          ? Map<String, dynamic>.from(decodedMetadata)
+          : <String, dynamic>{};
+      metadata.addAll({
         'recordingId': session.id,
         'videoFile': savedFile.path,
         'audioFile': audioPath,
         'videoStoppedAt': DateTime.now().toIso8601String(),
+        'audioStoppedAt': audioStoppedAt?.toIso8601String(),
         'audioStatus': audioPath == null ? 'unavailable' : 'saved',
-      };
+      });
       await metadataFile.writeAsString(jsonEncode(metadata));
 
       var galleryMessage = 'Video saved locally, but not yet added to Gallery.';
@@ -795,6 +813,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         _lastVideoPath = savedFile.path;
         _lastAudioPath = audioPath;
         _lastRecordingPath = audioPath;
+        _activeRecordingSession = null;
         _videoMessage = audioWarning == null
             ? (audioPath == null ? '$galleryMessage Audio was not saved.' : '$galleryMessage Separate M4A audio saved.')
             : '$galleryMessage $audioWarning';
@@ -803,6 +822,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       if (!mounted) return;
       setState(() {
         _isRecording = false;
+        _activeRecordingSession = null;
         if (audioPath != null) _lastAudioPath = audioPath;
         _videoMessage = 'Could not finalize the recording: $error';
       });
@@ -1326,10 +1346,10 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                               ),
                             ),
                           ],
-                          if (_videoMessage != null || _message != null || _cameraControlMessage != null) ...[
+                          if (_videoMessage != null || _cameraControlMessage != null) ...[
                             const SizedBox(height: 7),
                             Text(
-                              _cameraControlMessage ?? _videoMessage ?? _message!,
+                              _cameraControlMessage ?? _videoMessage!,
                               maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center,
                               style: const TextStyle(fontSize: 10, color: Colors.white70),
                             ),
@@ -1342,11 +1362,15 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                                 style: const TextStyle(fontSize: 10, color: Colors.white60),
                               ),
                             ),
-                          if (_lastVideoPath != null || _lastRecordingPath != null)
+                          if (_lastVideoPath != null || _lastAudioPath != null)
                             Padding(
                               padding: const EdgeInsets.only(top: 4),
                               child: Text(
-                                _lastVideoPath != null ? 'Video saved • Gallery export attempted' : 'Audio file saved locally',
+                                _lastVideoPath != null && _lastAudioPath != null
+                                    ? 'Silent video + separate M4A saved'
+                                    : _lastVideoPath != null
+                                        ? 'Silent video saved'
+                                        : 'Separate M4A audio saved',
                                 style: const TextStyle(fontSize: 10, color: Colors.white60),
                               ),
                             ),

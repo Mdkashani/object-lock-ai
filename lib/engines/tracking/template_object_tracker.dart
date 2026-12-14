@@ -1,0 +1,212 @@
+import 'dart:typed_data';
+
+import '../../core/geometry/normalized_rect.dart';
+
+/// Lightweight, detector-independent visual tracker for a user-selected ROI.
+///
+/// It stores a grayscale appearance template and searches for the best match
+/// near the last known location. This is a fallback tracker for arbitrary
+/// objects; it does not provide semantic recognition or guaranteed
+/// re-identification after long occlusion.
+class TemplateObjectTracker {
+  TemplateObjectTracker({
+    this.templateGridSize = 8,
+    this.searchRadiusFraction = 0.35,
+    this.maximumMeanAbsoluteError = 34,
+  }) {
+    if (templateGridSize < 4 || templateGridSize > 24) {
+      throw ArgumentError.value(templateGridSize, 'templateGridSize');
+    }
+    if (!searchRadiusFraction.isFinite || searchRadiusFraction <= 0) {
+      throw ArgumentError.value(searchRadiusFraction, 'searchRadiusFraction');
+    }
+    if (!maximumMeanAbsoluteError.isFinite ||
+        maximumMeanAbsoluteError < 0 ||
+        maximumMeanAbsoluteError > 255) {
+      throw ArgumentError.value(maximumMeanAbsoluteError, 'maximumMeanAbsoluteError');
+    }
+  }
+
+  final int templateGridSize;
+  final double searchRadiusFraction;
+  final double maximumMeanAbsoluteError;
+
+  Uint8List? _template;
+  int _templateWidth = 0;
+  int _templateHeight = 0;
+  int _frameWidth = 0;
+  int _frameHeight = 0;
+  NormalizedRect? _target;
+
+  bool get isLocked => _template != null && _target != null;
+  NormalizedRect? get target => _target;
+
+  NormalizedRect? select({
+    required Uint8List luma,
+    required int width,
+    required int height,
+    required int rowStride,
+    required int pixelStride,
+    required NormalizedRect target,
+  }) {
+    _validateFrame(luma, width, height, rowStride, pixelStride);
+    final left = (target.left * width).round();
+    final top = (target.top * height).round();
+    final right = (target.right * width).round();
+    final bottom = (target.bottom * height).round();
+    final roiWidth = right - left;
+    final roiHeight = bottom - top;
+    if (roiWidth < 4 || roiHeight < 4) {
+      clear();
+      return null;
+    }
+
+    _frameWidth = width;
+    _frameHeight = height;
+    _templateWidth = roiWidth;
+    _templateHeight = roiHeight;
+    _template = _sample(
+      luma,
+      width,
+      height,
+      rowStride,
+      pixelStride,
+      left,
+      top,
+      roiWidth,
+      roiHeight,
+    );
+    _target = target;
+    return target;
+  }
+
+  NormalizedRect? update({
+    required Uint8List luma,
+    required int width,
+    required int height,
+    required int rowStride,
+    required int pixelStride,
+  }) {
+    final template = _template;
+    final previous = _target;
+    if (template == null || previous == null) return null;
+    _validateFrame(luma, width, height, rowStride, pixelStride);
+    if (width != _frameWidth || height != _frameHeight) {
+      return null;
+    }
+
+    final oldLeft = (previous.left * width).round();
+    final oldTop = (previous.top * height).round();
+    final radius = (width < height ? width : height) * searchRadiusFraction;
+    final minX = (oldLeft - radius).round().clamp(0, width - _templateWidth);
+    final maxX = (oldLeft + radius).round().clamp(0, width - _templateWidth);
+    final minY = (oldTop - radius).round().clamp(0, height - _templateHeight);
+    final maxY = (oldTop + radius).round().clamp(0, height - _templateHeight);
+
+    var bestError = double.infinity;
+    var bestX = oldLeft;
+    var bestY = oldTop;
+    for (var y = minY; y <= maxY; y++) {
+      for (var x = minX; x <= maxX; x++) {
+        final error = _compare(
+          template,
+          luma,
+          width,
+          height,
+          rowStride,
+          pixelStride,
+          x,
+          y,
+        );
+        if (error < bestError) {
+          bestError = error;
+          bestX = x;
+          bestY = y;
+        }
+      }
+    }
+
+    if (bestError > maximumMeanAbsoluteError) {
+      return null;
+    }
+
+    final next = NormalizedRect.fromLTRB(
+      bestX / width,
+      bestY / height,
+      (bestX + _templateWidth) / width,
+      (bestY + _templateHeight) / height,
+    );
+    _target = next;
+    return next;
+  }
+
+  void clear() {
+    _template = null;
+    _target = null;
+    _templateWidth = 0;
+    _templateHeight = 0;
+    _frameWidth = 0;
+    _frameHeight = 0;
+  }
+
+  Uint8List _sample(
+    Uint8List bytes,
+    int width,
+    int height,
+    int rowStride,
+    int pixelStride,
+    int left,
+    int top,
+    int roiWidth,
+    int roiHeight,
+  ) {
+    final result = Uint8List(templateGridSize * templateGridSize);
+    var index = 0;
+    for (var gy = 0; gy < templateGridSize; gy++) {
+      final y = top + ((gy + 0.5) * roiHeight / templateGridSize).floor();
+      for (var gx = 0; gx < templateGridSize; gx++) {
+        final x = left + ((gx + 0.5) * roiWidth / templateGridSize).floor();
+        result[index++] = bytes[y * rowStride + x * pixelStride];
+      }
+    }
+    return result;
+  }
+
+  double _compare(
+    Uint8List template,
+    Uint8List bytes,
+    int width,
+    int height,
+    int rowStride,
+    int pixelStride,
+    int left,
+    int top,
+  ) {
+    var total = 0;
+    var index = 0;
+    for (var gy = 0; gy < templateGridSize; gy++) {
+      final y = top + ((gy + 0.5) * _templateHeight / templateGridSize).floor();
+      for (var gx = 0; gx < templateGridSize; gx++) {
+        final x = left + ((gx + 0.5) * _templateWidth / templateGridSize).floor();
+        total += (template[index++] - bytes[y * rowStride + x * pixelStride]).abs();
+      }
+    }
+    return total / template.length;
+  }
+
+  void _validateFrame(
+    Uint8List luma,
+    int width,
+    int height,
+    int rowStride,
+    int pixelStride,
+  ) {
+    if (width <= 0 ||
+        height <= 0 ||
+        rowStride < width * pixelStride ||
+        pixelStride <= 0 ||
+        luma.length < (height - 1) * rowStride + (width - 1) * pixelStride + 1) {
+      throw ArgumentError('Invalid luma frame dimensions or strides.');
+    }
+  }
+}

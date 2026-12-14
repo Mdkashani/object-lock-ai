@@ -24,6 +24,20 @@ void main() {
       expect(second.single.trackId, 1);
     });
 
+    test('smooths small box jitter while following a track', () {
+      final tracker = MultiPersonTracker(smoothingFactor: 0.5);
+      tracker.update([
+        PersonDetection(box: box(0.1, 0.1, 0.3, 0.5), confidence: 0.95),
+      ], timestampMs: 1000);
+
+      final result = tracker.update([
+        PersonDetection(box: box(0.2, 0.1, 0.4, 0.5), confidence: 0.95),
+      ], timestampMs: 1100);
+
+      expect(result.single.detection.box.left, closeTo(0.15, 0.0001));
+      expect(result.single.detection.box.right, closeTo(0.35, 0.0001));
+    });
+
     test('creates distinct IDs for multiple people in one frame', () {
       final tracker = MultiPersonTracker();
       final result = tracker.update([

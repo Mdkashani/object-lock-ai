@@ -15,6 +15,7 @@ import 'engines/motion/motion_analyzer.dart';
 import 'engines/tracking/multi_person_tracker.dart';
 import 'features/live_camera/camera_session_state.dart';
 import 'features/live_camera/camera_operation_queue.dart';
+import 'features/live_camera/camera_lifecycle_policy.dart';
 import 'features/live_camera/frame_processing_gate.dart';
 import 'features/live_camera/person_overlay_painter.dart';
 import 'features/live_camera/person_selection.dart';
@@ -221,13 +222,13 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       unawaited(_cameraOperations.run(() async {
-        if (mounted && _cameraController == null) {
+        final controller = _cameraController;
+        if (mounted &&
+            (controller == null || !controller.value.isInitialized)) {
           await _initializeCameraNow();
         }
       }));
-    } else if (state == AppLifecycleState.inactive ||
-        state == AppLifecycleState.paused ||
-        state == AppLifecycleState.detached) {
+    } else if (shouldSuspendCameraForLifecycleState(state)) {
       unawaited(_suspendCamera());
     }
   }

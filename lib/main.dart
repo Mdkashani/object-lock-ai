@@ -924,7 +924,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                 title: const Text('Automatically record separate audio'),
                 subtitle: const Text('Save a matching M4A file. Applies to the next recording.'),
                 value: _automaticAudioRecording,
-                onChanged: _isVideoRecording ? null : (value) async {
+                onChanged: (_isVideoRecording || _isVideoBusy) ? null : (value) async {
                   await _setAutomaticAudioRecording(value);
                   setSheetState(() {});
                 },

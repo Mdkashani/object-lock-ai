@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_litert/flutter_litert.dart'
-    show detectionSize, rotationForFrame;
+    show CameraFrameRotation, detectionSize, rotationForFrame;
 
 import 'package:camera/camera.dart';
 import 'package:gal/gal.dart';
@@ -379,10 +379,11 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     bool fromVideoRecording = false,
   }) async {
     try {
-      final selectedTarget = _selectedTargetBox;
-      if (selectedTarget != null && image.planes.isNotEmpty) {
+      final camera = controller.description;
+      final rotation = _frameRotation(image, controller);
+      if (_selectedTargetBox != null && image.planes.isNotEmpty) {
         final plane = image.planes.first;
-        final trackedTarget = _objectTracker.update(
+        final trackedRawTarget = _objectTracker.update(
           luma: plane.bytes,
           width: image.width,
           height: image.height,
@@ -391,23 +392,15 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         );
         if (mounted && generation == _detectionGeneration) {
           setState(() {
-            if (trackedTarget == null) {
+            if (trackedRawTarget == null) {
               _targetTrackingLost = true;
             } else {
-              _selectedTargetBox = trackedTarget;
+              _selectedTargetBox = _rawToDisplayRect(trackedRawTarget, rotation);
               _targetTrackingLost = false;
             }
           });
         }
       }
-      final camera = controller.description;
-      final rotation = rotationForFrame(
-        width: image.width,
-        height: image.height,
-        sensorOrientation: camera.sensorOrientation,
-        isFrontCamera: camera.lensDirection == CameraLensDirection.front,
-        deviceOrientation: controller.value.deviceOrientation,
-      );
       final imageSize = detectionSize(
         width: image.width,
         height: image.height,
@@ -449,6 +442,50 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         }
       });
     }
+  }
+
+  CameraFrameRotation? _frameRotation(
+    CameraImage frame,
+    CameraController controller,
+  ) {
+    return rotationForFrame(
+      width: frame.width,
+      height: frame.height,
+      sensorOrientation: controller.description.sensorOrientation,
+      isFrontCamera:
+          controller.description.lensDirection == CameraLensDirection.front,
+      deviceOrientation: controller.value.deviceOrientation,
+    );
+  }
+
+  NormalizedRect _displayToRawRect(
+    NormalizedRect rect,
+    CameraFrameRotation? rotation,
+  ) {
+    return switch (rotation) {
+      CameraFrameRotation.cw90 => NormalizedRect.fromLTRB(
+          rect.top, 1 - rect.right, rect.bottom, 1 - rect.left),
+      CameraFrameRotation.cw180 => NormalizedRect.fromLTRB(
+          1 - rect.right, 1 - rect.bottom, 1 - rect.left, 1 - rect.top),
+      CameraFrameRotation.cw270 => NormalizedRect.fromLTRB(
+          1 - rect.bottom, rect.left, 1 - rect.top, rect.right),
+      null => rect,
+    };
+  }
+
+  NormalizedRect _rawToDisplayRect(
+    NormalizedRect rect,
+    CameraFrameRotation? rotation,
+  ) {
+    return switch (rotation) {
+      CameraFrameRotation.cw90 => NormalizedRect.fromLTRB(
+          1 - rect.bottom, rect.left, 1 - rect.top, rect.right),
+      CameraFrameRotation.cw180 => NormalizedRect.fromLTRB(
+          1 - rect.right, 1 - rect.bottom, 1 - rect.left, 1 - rect.top),
+      CameraFrameRotation.cw270 => NormalizedRect.fromLTRB(
+          rect.top, 1 - rect.right, rect.bottom, 1 - rect.left),
+      null => rect,
+    };
   }
 
   void _selectPersonAt(Offset position, Size viewSize) {
@@ -511,17 +548,20 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         })();
 
     final plane = frame.planes.first;
+    final rawTarget = _displayToRawRect(target, _frameRotation(frame, controller));
     final locked = _objectTracker.select(
       luma: plane.bytes,
       width: frame.width,
       height: frame.height,
       rowStride: plane.bytesPerRow,
       pixelStride: plane.bytesPerPixel ?? 1,
-      target: target,
+      target: rawTarget,
     );
     setState(() {
       _selectedTrackId = selectedPersonId;
-      _selectedTargetBox = locked;
+      _selectedTargetBox = locked == null
+          ? null
+          : _rawToDisplayRect(locked, _frameRotation(frame, controller));
       _targetTrackingLost = locked == null;
       _detectionMessage = locked == null
           ? 'Could not initialize visual lock. Tap a larger visible area.'

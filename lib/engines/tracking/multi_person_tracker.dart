@@ -56,15 +56,16 @@ class _Track {
   double velocityY = 0;
 
   NormalizedRect predictBox(int timestampMs) {
-    final elapsed = (timestampMs - lastSeenMs).clamp(0, 1000);
+    final elapsed =
+        (timestampMs - lastSeenMs).clamp(0, 1000).toDouble();
     final dx = velocityX * elapsed;
     final dy = velocityY * elapsed;
-    return NormalizedRect.fromLTRB(
-      lastDetectionBox.left + dx,
-      lastDetectionBox.top + dy,
-      lastDetectionBox.right + dx,
-      lastDetectionBox.bottom + dy,
-    );
+    final left = (lastDetectionBox.left + dx).clamp(0.0, 1.0).toDouble();
+    final top = (lastDetectionBox.top + dy).clamp(0.0, 1.0).toDouble();
+    final right = (lastDetectionBox.right + dx).clamp(0.0, 1.0).toDouble();
+    final bottom = (lastDetectionBox.bottom + dy).clamp(0.0, 1.0).toDouble();
+    if (right <= left || bottom <= top) return lastDetectionBox;
+    return NormalizedRect.fromLTRB(left, top, right, bottom);
   }
 }
 

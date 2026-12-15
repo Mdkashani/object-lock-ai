@@ -116,7 +116,9 @@ class PersonOverlayPainter extends CustomPainter {
       );
       final label = TextPainter(
         text: TextSpan(
-          text: targetTrackingLost ? 'TARGET LOST • SEARCHING' : 'LOCKED TARGET',
+          text: targetTrackingLost
+              ? 'TARGET LOST • ${selectedTargetName ?? 'TARGET'}'
+              : 'LOCKED • ${selectedTargetName ?? 'TARGET'}',
           style: const TextStyle(
             color: Colors.white,
             fontSize: 12,

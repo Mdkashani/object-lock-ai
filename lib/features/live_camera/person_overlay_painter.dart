@@ -12,6 +12,9 @@ class PersonOverlayPainter extends CustomPainter {
     required this.imageSize,
     this.mirror = false,
     this.selectedTrackId,
+    this.selectedTrackIds = const {},
+    this.selectedTrackBoxes = const {},
+    this.lostTrackIds = const {},
     this.selectedTargetBox,
     this.targetTrackingLost = false,
     this.selectedTargetName,
@@ -22,6 +25,9 @@ class PersonOverlayPainter extends CustomPainter {
   final Size imageSize;
   final bool mirror;
   final int? selectedTrackId;
+  final Set<int> selectedTrackIds;
+  final Map<int, NormalizedRect> selectedTrackBoxes;
+  final Set<int> lostTrackIds;
   final NormalizedRect? selectedTargetBox;
   final bool targetTrackingLost;
   final String? selectedTargetName;
@@ -29,7 +35,7 @@ class PersonOverlayPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    if ((people.isEmpty && selectedTargetBox == null) ||
+    if ((people.isEmpty && selectedTargetBox == null && lostTrackIds.isEmpty) ||
         imageSize.width <= 0 || imageSize.height <= 0) {
       return;
     }
@@ -62,7 +68,8 @@ class PersonOverlayPainter extends CustomPainter {
         box.bottom * imageSize.height,
       );
       final rect = Rect.fromPoints(topLeft, bottomRight);
-      final isSelected = person.trackId == selectedTrackId;
+      final isSelected = person.trackId == selectedTrackId ||
+          selectedTrackIds.contains(person.trackId);
       boxPaint
         ..color = isSelected
             ? const Color(0xFFE5B982)
@@ -96,6 +103,51 @@ class PersonOverlayPainter extends CustomPainter {
       );
       label.paint(canvas, labelRect.topLeft + const Offset(6, 4));
     }
+    // Keep a visible LOST marker at each selected subject's last known box.
+    for (final trackId in lostTrackIds) {
+      final lostBox = selectedTrackBoxes[trackId];
+      if (lostBox == null) continue;
+      final topLeft = transform.map(
+        lostBox.left * imageSize.width,
+        lostBox.top * imageSize.height,
+      );
+      final bottomRight = transform.map(
+        lostBox.right * imageSize.width,
+        lostBox.bottom * imageSize.height,
+      );
+      final rect = Rect.fromPoints(topLeft, bottomRight);
+      final lostPaint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3
+        ..color = const Color(0xFFFF8A65);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, const Radius.circular(9)),
+        lostPaint,
+      );
+      final label = TextPainter(
+        text: TextSpan(
+          text: 'سوژه گم‌شده • ID $trackId',
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        textDirection: TextDirection.rtl,
+      )..layout();
+      final labelRect = Rect.fromLTWH(
+        rect.left,
+        (rect.top - label.height - 8).clamp(0.0, size.height).toDouble(),
+        label.width + 12,
+        label.height + 8,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(labelRect, const Radius.circular(5)),
+        labelBackground,
+      );
+      label.paint(canvas, labelRect.topLeft + const Offset(6, 4));
+    }
+
     final targetBox = selectedTargetBox;
     if (targetBox != null) {
       final topLeft = transform.map(
@@ -179,6 +231,9 @@ class PersonOverlayPainter extends CustomPainter {
       oldDelegate.imageSize != imageSize ||
       oldDelegate.mirror != mirror ||
       oldDelegate.selectedTrackId != selectedTrackId ||
+      oldDelegate.selectedTrackIds != selectedTrackIds ||
+      oldDelegate.selectedTrackBoxes != selectedTrackBoxes ||
+      oldDelegate.lostTrackIds != lostTrackIds ||
       oldDelegate.selectedTargetBox != selectedTargetBox ||
       oldDelegate.targetTrackingLost != targetTrackingLost ||
       oldDelegate.selectedTargetName != selectedTargetName ||

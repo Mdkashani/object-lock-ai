@@ -171,3 +171,58 @@ class SelectedTargetLock {
     _isLost = false;
   }
 }
+
+
+/// Maintains independent selections for multiple detector-tracked subjects.
+///
+/// Selection is keyed by track ID, never by proximity. A temporarily missing
+/// subject keeps its last known box and a LOST marker until the same ID returns
+/// or the user explicitly removes it.
+class MultiTargetSelection {
+  final Map<int, NormalizedRect> _boxes = {};
+  final Set<int> _lostTrackIds = {};
+
+  Set<int> get selectedTrackIds => Set.unmodifiable(_boxes.keys);
+  Map<int, NormalizedRect> get boxes => Map.unmodifiable(_boxes);
+  Set<int> get lostTrackIds => Set.unmodifiable(_lostTrackIds);
+  int get count => _boxes.length;
+
+  /// Adds [person], or removes it when it is already selected.
+  /// Returns true when the subject is selected after this operation.
+  bool toggle(TrackedPerson person) {
+    final id = person.trackId;
+    if (_boxes.containsKey(id)) {
+      remove(id);
+      return false;
+    }
+    _boxes[id] = person.detection.box;
+    _lostTrackIds.remove(id);
+    return true;
+  }
+
+  /// Updates each selected subject only from its own track ID.
+  void updateFromTracks(List<TrackedPerson> people) {
+    final currentById = <int, TrackedPerson>{
+      for (final person in people) person.trackId: person,
+    };
+    for (final id in _boxes.keys.toList(growable: false)) {
+      final current = currentById[id];
+      if (current == null) {
+        _lostTrackIds.add(id);
+      } else {
+        _boxes[id] = current.detection.box;
+        _lostTrackIds.remove(id);
+      }
+    }
+  }
+
+  bool remove(int trackId) {
+    _lostTrackIds.remove(trackId);
+    return _boxes.remove(trackId) != null;
+  }
+
+  void clear() {
+    _boxes.clear();
+    _lostTrackIds.clear();
+  }
+}

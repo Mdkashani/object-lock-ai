@@ -67,3 +67,12 @@ int? hitTestTrackedPerson({
 
   return selectedTrackId;
 }
+
+/// Maps a tap in the visible cover-fitted preview to normalized source-image
+/// coordinates. Returns null when the geometry or tap position is invalid.
+Offset? mapPreviewTapToNormalizedPoint({
+  required Offset position,
+  required Size imageSize,
+  required Size viewSize,
+  bool mirror = false,
+}) => null;

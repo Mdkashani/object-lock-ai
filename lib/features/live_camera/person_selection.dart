@@ -2,6 +2,7 @@ import 'dart:ui';
 
 import 'package:flutter_litert/flutter_litert.dart' show CoverFitTransform;
 
+import '../../core/geometry/normalized_rect.dart';
 import '../../engines/tracking/multi_person_tracker.dart';
 
 /// Returns the temporary track ID under [position] in the visible preview.
@@ -66,4 +67,107 @@ int? hitTestTrackedPerson({
   }
 
   return selectedTrackId;
+}
+
+/// Maps a tap in the visible cover-fitted preview to normalized source-image
+/// coordinates. Returns null when the geometry or tap position is invalid.
+Offset? mapPreviewTapToNormalizedPoint({
+  required Offset position,
+  required Size imageSize,
+  required Size viewSize,
+  bool mirror = false,
+}) {
+  if (!position.dx.isFinite ||
+      !position.dy.isFinite ||
+      !imageSize.width.isFinite ||
+      !imageSize.height.isFinite ||
+      !viewSize.width.isFinite ||
+      !viewSize.height.isFinite ||
+      imageSize.width <= 0 ||
+      imageSize.height <= 0 ||
+      viewSize.width <= 0 ||
+      viewSize.height <= 0 ||
+      position.dx < 0 ||
+      position.dy < 0 ||
+      position.dx > viewSize.width ||
+      position.dy > viewSize.height) {
+    return null;
+  }
+
+  final widthScale = viewSize.width / imageSize.width;
+  final heightScale = viewSize.height / imageSize.height;
+  final scale = widthScale > heightScale ? widthScale : heightScale;
+  final offsetX = (viewSize.width - imageSize.width * scale) / 2;
+  final offsetY = (viewSize.height - imageSize.height * scale) / 2;
+
+  final sourceX = (position.dx - offsetX) / scale;
+  final sourceY = (position.dy - offsetY) / scale;
+  var normalizedX = sourceX / imageSize.width;
+  final normalizedY = sourceY / imageSize.height;
+  if (mirror) normalizedX = 1 - normalizedX;
+
+  if (normalizedX < 0 ||
+      normalizedX > 1 ||
+      normalizedY < 0 ||
+      normalizedY > 1) {
+    return null;
+  }
+  return Offset(normalizedX, normalizedY);
+}
+
+/// Holds the selected track identity separately from its last painted box.
+///
+/// A selected detection track can only be updated by the same track ID. If it
+/// disappears, the last box is retained as a LOST marker; another nearby
+/// detection is never silently adopted as the selected target.
+class SelectedTargetLock {
+  int? _trackId;
+  NormalizedRect? _box;
+  bool _isLost = false;
+
+  int? get trackId => _trackId;
+  NormalizedRect? get box => _box;
+  bool get isLost => _isLost;
+  bool get isLocked => _box != null && !_isLost;
+
+  void select({
+    required int? trackId,
+    required NormalizedRect? box,
+  }) {
+    _trackId = trackId;
+    _box = box;
+    _isLost = box == null;
+  }
+
+  void updateFromTracks(List<TrackedPerson> people) {
+    final selectedId = _trackId;
+    if (selectedId == null) return;
+
+    for (final person in people) {
+      if (person.trackId == selectedId) {
+        _box = person.detection.box;
+        _isLost = false;
+        return;
+      }
+    }
+    _isLost = true;
+  }
+
+  /// Updates a manually selected image region (without a detector track ID).
+  /// Visual fallback is deliberately disabled for track-ID-backed locks.
+  void updateFromVisualTracking(NormalizedRect? box) {
+    if (_trackId != null) return;
+    if (box == null) {
+      _isLost = true;
+      return;
+    }
+    _box = box;
+    _isLost = false;
+  }
+
+  void clear() {
+    _trackId = null;
+    _box = null;
+    _isLost = false;
+  }
 }

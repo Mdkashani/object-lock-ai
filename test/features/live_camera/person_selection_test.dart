@@ -77,4 +77,119 @@ void main() {
       expect(result, isNull);
     });
   });
+
+  group('mapPreviewTapToNormalizedPoint', () {
+    test('inverts the center-crop transform for a full-bleed preview', () {
+      final point = mapPreviewTapToNormalizedPoint(
+        position: const Offset(100, 10),
+        imageSize: const Size(100, 100),
+        viewSize: const Size(200, 100),
+      );
+
+      expect(point, isNotNull);
+      expect(point!.dx, closeTo(0.5, 0.0001));
+      expect(point.dy, closeTo(0.3, 0.0001));
+    });
+
+    test('maps front-camera taps through the horizontal mirror', () {
+      final point = mapPreviewTapToNormalizedPoint(
+        position: const Offset(25, 50),
+        imageSize: const Size(100, 100),
+        viewSize: const Size(100, 100),
+        mirror: true,
+      );
+
+      expect(point, isNotNull);
+      expect(point!.dx, closeTo(0.75, 0.0001));
+      expect(point.dy, closeTo(0.5, 0.0001));
+    });
+
+    test('rejects invalid dimensions and non-finite tap positions', () {
+      expect(
+        mapPreviewTapToNormalizedPoint(
+          position: const Offset(double.nan, 10),
+          imageSize: const Size(100, 100),
+          viewSize: const Size(100, 100),
+        ),
+        isNull,
+      );
+      expect(
+        mapPreviewTapToNormalizedPoint(
+          position: const Offset(10, 10),
+          imageSize: const Size(0, 100),
+          viewSize: const Size(100, 100),
+        ),
+        isNull,
+      );
+    });
+  });
+
+
+  group('SelectedTargetLock', () {
+    test('updates only from the selected track ID when other subjects move', () {
+      final lock = SelectedTargetLock()
+        ..select(
+          trackId: 7,
+          box: NormalizedRect.fromLTRB(0.1, 0.1, 0.3, 0.5),
+        );
+
+      lock.updateFromTracks([
+        person(8, 0.6, 0.1, 0.8, 0.5),
+        person(7, 0.2, 0.1, 0.4, 0.5),
+      ]);
+
+      expect(lock.trackId, 7);
+      expect(lock.box!.left, closeTo(0.2, 0.0001));
+      expect(lock.isLost, isFalse);
+    });
+
+    test('does not jump to another subject when the selected track disappears', () {
+      final originalBox = NormalizedRect.fromLTRB(0.1, 0.1, 0.3, 0.5);
+      final lock = SelectedTargetLock()
+        ..select(trackId: 7, box: originalBox);
+
+      lock.updateFromTracks([person(8, 0.6, 0.1, 0.8, 0.5)]);
+
+      expect(lock.trackId, 7);
+      expect(lock.box, same(originalBox));
+      expect(lock.isLost, isTrue);
+    });
+
+    test('recovers the same selected track after a temporary missed frame', () {
+      final lock = SelectedTargetLock()
+        ..select(
+          trackId: 7,
+          box: NormalizedRect.fromLTRB(0.1, 0.1, 0.3, 0.5),
+        );
+
+      lock.updateFromTracks([]);
+      expect(lock.isLost, isTrue);
+
+      lock.updateFromTracks([person(7, 0.25, 0.1, 0.45, 0.5)]);
+
+      expect(lock.isLost, isFalse);
+      expect(lock.box!.left, closeTo(0.25, 0.0001));
+    });
+
+    test('uses visual fallback only for manually selected regions', () {
+      final manual = SelectedTargetLock()
+        ..select(
+          trackId: null,
+          box: NormalizedRect.fromLTRB(0.1, 0.1, 0.2, 0.2),
+        );
+      final nextBox = NormalizedRect.fromLTRB(0.3, 0.3, 0.4, 0.4);
+      manual.updateFromVisualTracking(nextBox);
+      expect(manual.box, same(nextBox));
+      expect(manual.isLost, isFalse);
+
+      final identity = SelectedTargetLock()
+        ..select(
+          trackId: 7,
+          box: NormalizedRect.fromLTRB(0.1, 0.1, 0.2, 0.2),
+        );
+      identity.updateFromVisualTracking(nextBox);
+      expect(identity.box!.left, closeTo(0.1, 0.0001));
+    });
+  });
+
 }

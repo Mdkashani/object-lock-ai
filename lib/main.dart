@@ -7,7 +7,6 @@ import 'package:flutter_litert/flutter_litert.dart'
     show CameraFrameRotation, detectionSize, rotationForFrame;
 
 import 'package:camera/camera.dart';
-import 'package:gal/gal.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
@@ -25,6 +24,7 @@ import 'features/live_camera/frame_processing_gate.dart';
 import 'features/live_camera/person_overlay_painter.dart';
 import 'features/live_camera/person_selection.dart';
 import 'features/live_camera/recording_session_paths.dart';
+import 'features/recordings/recording_gallery_screen.dart';
 
 void main() => runApp(const ObjectLockApp());
 
@@ -803,13 +803,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         metadataWarning = 'Recording metadata could not be finalized: $error';
       }
 
-      var galleryMessage = 'Video saved locally, but not yet added to Gallery.';
-      try {
-        await Gal.putVideo(savedFile.path, album: 'Object Lock AI');
-        galleryMessage = 'Video saved to Gallery.';
-      } catch (galleryError) {
-        galleryMessage = 'Video saved in the app, but Gallery export failed: $galleryError';
-      }
+      const galleryMessage = 'Recording saved in the in-app archive.';
       try {
         await File(temporaryFile.path).delete();
       } on FileSystemException {
@@ -892,6 +886,24 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       if (mounted) setState(() { _flashEnabled = next; _cameraControlMessage = null; });
     } catch (error) {
       if (mounted) setState(() => _cameraControlMessage = 'Flash unavailable on this camera: $error');
+    }
+  }
+
+  Future<void> _openRecordingGallery() async {
+    try {
+      final documents = await getApplicationDocumentsDirectory();
+      if (!mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => RecordingGalleryScreen(
+            rootPath: '${documents.path}/recordings',
+          ),
+        ),
+      );
+    } catch (error) {
+      if (mounted) {
+        setState(() => _videoMessage = 'Could not open recording gallery: $error');
+      }
     }
   }
 
@@ -1283,6 +1295,12 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                         _glassIconButton(
                           icon: Icons.settings, tooltip: 'Camera settings',
                           onPressed: _cameraState.isReady ? _showCameraSettings : null,
+                        ),
+                        const SizedBox(width: 8),
+                        _glassIconButton(
+                          icon: Icons.video_library_outlined,
+                          tooltip: 'Recording gallery',
+                          onPressed: _openRecordingGallery,
                         ),
                       ],
                     ),

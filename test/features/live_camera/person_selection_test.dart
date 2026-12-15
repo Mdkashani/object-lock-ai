@@ -192,4 +192,76 @@ void main() {
     });
   });
 
+  group('MultiTargetSelection', () {
+    test('adds multiple subjects and toggles an already selected subject off', () {
+      final selection = MultiTargetSelection();
+      final first = person(1, 0.1, 0.1, 0.3, 0.4);
+      final second = person(2, 0.6, 0.1, 0.8, 0.4);
+
+      expect(selection.toggle(first), isTrue);
+      expect(selection.toggle(second), isTrue);
+      expect(selection.selectedTrackIds, {1, 2});
+      expect(selection.count, 2);
+
+      expect(selection.toggle(first), isFalse);
+      expect(selection.selectedTrackIds, {2});
+      expect(selection.count, 1);
+    });
+
+    test('updates every selected subject independently', () {
+      final selection = MultiTargetSelection()
+        ..toggle(person(1, 0.1, 0.1, 0.3, 0.4))
+        ..toggle(person(2, 0.6, 0.1, 0.8, 0.4));
+
+      selection.updateFromTracks([
+        person(1, 0.2, 0.1, 0.4, 0.4),
+        person(2, 0.5, 0.1, 0.7, 0.4),
+      ]);
+
+      expect(selection.boxes[1]!.left, closeTo(0.2, 0.0001));
+      expect(selection.boxes[2]!.left, closeTo(0.5, 0.0001));
+      expect(selection.lostTrackIds, isEmpty);
+    });
+
+    test('marks a missing subject lost without adopting another subject', () {
+      final selection = MultiTargetSelection()
+        ..toggle(person(1, 0.1, 0.1, 0.3, 0.4))
+        ..toggle(person(2, 0.6, 0.1, 0.8, 0.4));
+
+      selection.updateFromTracks([person(2, 0.55, 0.1, 0.75, 0.4)]);
+
+      expect(selection.lostTrackIds, {1});
+      expect(selection.boxes[1]!.left, closeTo(0.1, 0.0001));
+      expect(selection.boxes[2]!.left, closeTo(0.55, 0.0001));
+    });
+
+    test('recovers the same selected subject and supports explicit removal', () {
+      final selection = MultiTargetSelection()
+        ..toggle(person(1, 0.1, 0.1, 0.3, 0.4));
+
+      selection.updateFromTracks([]);
+      expect(selection.lostTrackIds, {1});
+
+      selection.updateFromTracks([person(1, 0.2, 0.1, 0.4, 0.4)]);
+      expect(selection.lostTrackIds, isEmpty);
+      expect(selection.boxes[1]!.left, closeTo(0.2, 0.0001));
+
+      expect(selection.remove(1), isTrue);
+      expect(selection.count, 0);
+      expect(selection.remove(1), isFalse);
+    });
+
+    test('clear removes all selected subjects and lost markers', () {
+      final selection = MultiTargetSelection()
+        ..toggle(person(1, 0.1, 0.1, 0.3, 0.4))
+        ..toggle(person(2, 0.6, 0.1, 0.8, 0.4));
+      selection.updateFromTracks([]);
+
+      selection.clear();
+
+      expect(selection.count, 0);
+      expect(selection.boxes, isEmpty);
+      expect(selection.lostTrackIds, isEmpty);
+    });
+  });
 }

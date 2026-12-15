@@ -1,9 +1,9 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:gal/gal.dart';
 import 'package:just_audio/just_audio.dart';
-import 'package:path/path.dart' as p;
 import 'package:video_player/video_player.dart';
 
 import 'recording_archive_repository.dart';
@@ -33,10 +33,14 @@ class _RecordingGalleryScreenState extends State<RecordingGalleryScreen> {
   bool _exporting = false;
   String? _playingAudioPath;
   String? _error;
+  StreamSubscription<PlayerState>? _playerStateSubscription;
 
   @override
   void initState() {
     super.initState();
+    _playerStateSubscription = _audioPlayer.playerStateStream.listen((_) {
+      if (mounted) setState(() {});
+    });
     _loadArchive();
   }
 
@@ -207,6 +211,7 @@ class _RecordingGalleryScreenState extends State<RecordingGalleryScreen> {
 
   @override
   void dispose() {
+    _playerStateSubscription?.cancel();
     _audioPlayer.dispose();
     super.dispose();
   }
@@ -278,7 +283,7 @@ class _RecordingGalleryScreenState extends State<RecordingGalleryScreen> {
                                           child: _MediaTile(
                                             icon: Icons.videocam_outlined,
                                             title: 'ویدئو',
-                                            subtitle: entry.videoExists ? p.basename(entry.videoPath) : 'موجود نیست',
+                                            subtitle: entry.videoExists ? entry.videoPath.split(Platform.pathSeparator).last : 'موجود نیست',
                                             available: entry.videoExists,
                                             onTap: entry.videoExists ? () => _openVideo(entry) : null,
                                           ),

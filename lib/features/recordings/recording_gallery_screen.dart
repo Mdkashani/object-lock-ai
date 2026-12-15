@@ -41,7 +41,7 @@ class _RecordingGalleryScreenState extends State<RecordingGalleryScreen> {
     _playerStateSubscription = _audioPlayer.playerStateStream.listen((_) {
       if (mounted) setState(() {});
     });
-    _loadArchive();
+    unawaited(_loadArchive());
   }
 
   Future<void> _loadArchive() async {
@@ -211,8 +211,8 @@ class _RecordingGalleryScreenState extends State<RecordingGalleryScreen> {
 
   @override
   void dispose() {
-    _playerStateSubscription?.cancel();
-    _audioPlayer.dispose();
+    unawaited(_playerStateSubscription?.cancel());
+    unawaited(_audioPlayer.dispose());
     super.dispose();
   }
 
@@ -395,18 +395,27 @@ class _RecordingVideoDialogState extends State<_RecordingVideoDialog> {
   @override
   void initState() {
     super.initState();
-    _controller = VideoPlayerController.file(File(widget.path))
-      ..initialize().then((_) {
-        if (mounted) setState(() {});
-      }).catchError((Object error) {
-        if (mounted) setState(() => _error = error);
-      });
+    _controller = VideoPlayerController.file(File(widget.path));
+    unawaited(_controller.initialize().then((_) {
+      if (mounted) setState(() {});
+    }).catchError((Object error) {
+      if (mounted) setState(() => _error = error);
+    }));
   }
 
   @override
   void dispose() {
-    _controller.dispose();
+    unawaited(_controller.dispose());
     super.dispose();
+  }
+
+  Future<void> _togglePlayback() async {
+    if (_controller.value.isPlaying) {
+      await _controller.pause();
+    } else {
+      await _controller.play();
+    }
+    if (mounted) setState(() {});
   }
 
   @override
@@ -432,9 +441,7 @@ class _RecordingVideoDialogState extends State<_RecordingVideoDialog> {
                 ),
                 VideoProgressIndicator(_controller, allowScrubbing: true),
                 IconButton(
-                  onPressed: () => setState(() {
-                    _controller.value.isPlaying ? _controller.pause() : _controller.play();
-                  }),
+                  onPressed: _togglePlayback,
                   icon: Icon(
                     _controller.value.isPlaying ? Icons.pause_circle : Icons.play_circle,
                     size: 42,

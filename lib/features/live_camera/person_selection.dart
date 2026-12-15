@@ -154,7 +154,7 @@ class SelectedTargetLock {
   }
 
   /// Updates a manually selected image region (without a detector track ID).
-  /// Visual fallback is deliberately disabled for identity-based locks.
+  /// Visual fallback is deliberately disabled for track-ID-backed locks.
   void updateFromVisualTracking(NormalizedRect? box) {
     if (_trackId != null) return;
     if (box == null) {

@@ -5,6 +5,7 @@ import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -93,6 +94,16 @@ class MainActivity : FlutterActivity() {
             muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             val videoOutputTrack = muxer.addTrack(videoFormat)
             val audioOutputTrack = muxer.addTrack(audioFormat)
+            val metadataRetriever = MediaMetadataRetriever()
+            try {
+                metadataRetriever.setDataSource(videoFile.absolutePath)
+                val rotation = metadataRetriever
+                    .extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
+                    ?.toIntOrNull()
+                if (rotation != null) muxer.setOrientationHint(rotation)
+            } finally {
+                metadataRetriever.release()
+            }
             muxer.start()
             muxerStarted = true
 
@@ -122,8 +133,11 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 val track = next ?: break
+                track.buffer.clear()
                 val size = track.extractor.readSampleData(track.buffer, 0)
                 if (size < 0) break
+                track.buffer.position(0)
+                track.buffer.limit(size)
                 track.info.set(0, size, nextTime, track.extractor.sampleFlags)
                 muxer.writeSampleData(track.outputTrack, track.buffer, track.info)
                 track.extractor.advance()

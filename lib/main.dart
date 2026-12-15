@@ -1,20 +1,30 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter_litert/flutter_litert.dart'
-    show detectionSize, rotationForFrame;
+    show CameraFrameRotation, detectionSize, rotationForFrame;
 
 import 'package:camera/camera.dart';
+import 'package:gal/gal.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
+import 'package:share_plus/share_plus.dart';
 
 import 'engines/detection/efficientdet_person_detector.dart';
+import 'core/geometry/normalized_rect.dart';
 import 'engines/motion/motion_analyzer.dart';
 import 'engines/tracking/multi_person_tracker.dart';
+import 'engines/tracking/template_object_tracker.dart';
 import 'features/live_camera/camera_session_state.dart';
+import 'features/live_camera/camera_operation_queue.dart';
+import 'features/live_camera/camera_lifecycle_policy.dart';
 import 'features/live_camera/frame_processing_gate.dart';
 import 'features/live_camera/person_overlay_painter.dart';
+import 'features/live_camera/person_selection.dart';
+import 'features/live_camera/recording_session_paths.dart';
 
 void main() => runApp(const ObjectLockApp());
 
@@ -47,8 +57,10 @@ class CameraHomeScreen extends StatefulWidget {
 class _CameraHomeScreenState extends State<CameraHomeScreen>
     with WidgetsBindingObserver {
   final AudioRecorder _recorder = AudioRecorder();
+  final CameraOperationQueue _cameraOperations = CameraOperationQueue();
   final EfficientDetPersonDetector _personDetector = EfficientDetPersonDetector();
   final MultiPersonTracker _personTracker = MultiPersonTracker();
+  final TemplateObjectTracker _objectTracker = TemplateObjectTracker();
   final FrameProcessingGate _frameGate = FrameProcessingGate();
   final FrameProcessingGate _motionFrameGate = FrameProcessingGate(
     minimumInterval: const Duration(milliseconds: 150),
@@ -58,8 +70,12 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
 
   Future<void>? _processingFrame;
   List<TrackedPerson> _trackedPeople = const [];
+  int? _selectedTrackId;
+  NormalizedRect? _selectedTargetBox;
+  bool _targetTrackingLost = false;
+  CameraImage? _latestCameraFrame;
   Size? _detectionImageSize;
-  String? _detectionMessage = 'Preparing on-device person detector…';
+  String? _detectionMessage = 'Preparing on-device object detector…';
   String _motionMessage = 'Motion analysis is initializing.';
   int _detectionGeneration = 0;
   int _lastMotionUiUpdateMs = -1;
@@ -71,22 +87,34 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   int _cameraGeneration = 0;
 
   bool _isRecording = false;
+  bool _automaticAudioRecording = true;
+  RecordingSessionPaths? _activeRecordingSession;
+  String? _lastAudioPath;
+  bool _flashEnabled = false;
+  double _zoomLevel = 1;
+  double _minZoomLevel = 1;
+  double _maxZoomLevel = 1;
+  String? _cameraControlMessage;
   bool _isVideoRecording = false;
   bool _isVideoBusy = false;
-  bool _isBusy = false;
+  int _videoFramesReceived = 0;
+  int _videoFramesProcessed = 0;
+  int _videoFrameErrors = 0;
   String? _lastVideoPath;
   String? _videoMessage;
   String? _lastRecordingPath;
-  String? _message;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    unawaited(_initializeCamera());
+    unawaited(_initializeApp());
   }
 
-  Future<void> _initializeCamera({int? requestedIndex}) async {
+  Future<void> _initializeCamera({int? requestedIndex}) =>
+      _cameraOperations.run(() => _initializeCameraNow(requestedIndex: requestedIndex));
+
+  Future<void> _initializeCameraNow({int? requestedIndex}) async {
     final generation = ++_cameraGeneration;
     final previous = _cameraController;
     _cameraController = null;
@@ -99,6 +127,11 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     _motionFrameGate.reset();
     _lastMotionUiUpdateMs = -1;
     _trackedPeople = const [];
+    _selectedTrackId = null;
+    _selectedTargetBox = null;
+    _targetTrackingLost = false;
+    _objectTracker.clear();
+    _latestCameraFrame = null;
     _detectionImageSize = null;
     if (!mounted || generation != _cameraGeneration) return;
 
@@ -136,6 +169,17 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       );
       _cameraController = candidate;
       await candidate.initialize();
+      try {
+        _minZoomLevel = await candidate.getMinZoomLevel();
+        _maxZoomLevel = await candidate.getMaxZoomLevel();
+        _zoomLevel = 1.0.clamp(_minZoomLevel, _maxZoomLevel).toDouble();
+        await candidate.setZoomLevel(_zoomLevel);
+      } catch (_) {
+        _minZoomLevel = 1;
+        _maxZoomLevel = 1;
+        _zoomLevel = 1;
+      }
+      _flashEnabled = false;
 
       if (!mounted || generation != _cameraGeneration) {
         await candidate.dispose();
@@ -183,9 +227,11 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     }
   }
 
-  Future<void> _suspendCamera() async {
+  Future<void> _suspendCamera() => _cameraOperations.run(_suspendCameraNow);
+
+  Future<void> _suspendCameraNow() async {
     if (_isVideoRecording) {
-      await _stopVideoRecording(resumeDetection: false);
+      await _stopVideoRecordingNow(resumeDetection: false);
     }
     final controller = _cameraController;
     await _stopPersonDetectionStream(controller: controller);
@@ -206,12 +252,14 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      if (_cameraController == null) {
-        unawaited(_initializeCamera());
-      }
-    } else if (state == AppLifecycleState.inactive ||
-        state == AppLifecycleState.paused ||
-        state == AppLifecycleState.detached) {
+      unawaited(_cameraOperations.run(() async {
+        final controller = _cameraController;
+        if (mounted &&
+            (controller == null || !controller.value.isInitialized)) {
+          await _initializeCameraNow();
+        }
+      }));
+    } else if (shouldSuspendCameraForLifecycleState(state)) {
       unawaited(_suspendCamera());
     }
   }
@@ -219,18 +267,18 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   Future<void> _ensurePersonDetector() async {
     if (_personDetector.isReady) return;
     if (mounted) {
-      setState(() => _detectionMessage = 'Loading EfficientDet-Lite0 model…');
+      setState(() => _detectionMessage = 'Loading EfficientDet-Lite0 object model…');
     }
     try {
       await _personDetector.initialize();
       if (!mounted) return;
       setState(() {
-        _detectionMessage = 'Live person detection is active.';
+        _detectionMessage = 'Live object detection is active.';
       });
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        _detectionMessage = 'Person detector unavailable: $error';
+        _detectionMessage = 'Object detector unavailable: $error';
       });
     }
   }
@@ -260,12 +308,21 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   void _handleCameraFrame(
     CameraImage image,
     CameraController controller,
-    int generation,
-  ) {
+    int generation, {
+    bool fromVideoRecording = false,
+  }) {
     if (generation != _detectionGeneration ||
         !identical(controller, _cameraController) ||
         image.planes.isEmpty) {
       return;
+    }
+
+    _latestCameraFrame = image;
+    if (fromVideoRecording) {
+      _videoFramesReceived++;
+      if (mounted && (_videoFramesReceived == 1 || _videoFramesReceived % 10 == 0)) {
+        setState(() {});
+      }
     }
 
     final nowMs = _frameClock.elapsedMilliseconds;
@@ -302,7 +359,12 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
 
     final timestampMs = _frameClock.elapsedMilliseconds;
     if (!_frameGate.tryStart(timestampMs)) return;
-    final processing = _processPersonFrame(image, controller, generation);
+    final processing = _processPersonFrame(
+      image,
+      controller,
+      generation,
+      fromVideoRecording: fromVideoRecording,
+    );
     _processingFrame = processing;
     unawaited(processing.whenComplete(() {
       _frameGate.complete();
@@ -334,17 +396,31 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   Future<void> _processPersonFrame(
     CameraImage image,
     CameraController controller,
-    int generation,
-  ) async {
+    int generation, {
+    bool fromVideoRecording = false,
+  }) async {
     try {
-      final camera = controller.description;
-      final rotation = rotationForFrame(
-        width: image.width,
-        height: image.height,
-        sensorOrientation: camera.sensorOrientation,
-        isFrontCamera: camera.lensDirection == CameraLensDirection.front,
-        deviceOrientation: controller.value.deviceOrientation,
-      );
+      final rotation = _frameRotation(image, controller);
+      if (_selectedTargetBox != null && image.planes.isNotEmpty) {
+        final plane = image.planes.first;
+        final trackedRawTarget = _objectTracker.update(
+          luma: plane.bytes,
+          width: image.width,
+          height: image.height,
+          rowStride: plane.bytesPerRow,
+          pixelStride: plane.bytesPerPixel ?? 1,
+        );
+        if (mounted && generation == _detectionGeneration) {
+          setState(() {
+            if (trackedRawTarget == null) {
+              _targetTrackingLost = true;
+            } else {
+              _selectedTargetBox = _rawToDisplayRect(trackedRawTarget, rotation);
+              _targetTrackingLost = false;
+            }
+          });
+        }
+      }
       final imageSize = detectionSize(
         width: image.width,
         height: image.height,
@@ -364,12 +440,13 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         detections,
         timestampMs: _frameClock.elapsedMilliseconds,
       );
+      if (fromVideoRecording) _videoFramesProcessed++;
       setState(() {
         _trackedPeople = tracked;
         _detectionImageSize = imageSize;
         _detectionMessage = tracked.isEmpty
-            ? 'Live detector active • no person detected in the latest frame.'
-            : 'Live detector active • ${tracked.length} person(s) tracked.';
+            ? 'Live object detector active • no object detected in the latest frame.'
+            : 'Live object detector active • ${tracked.length} object(s) tracked.';
       });
     } catch (error) {
       if (!mounted ||
@@ -377,11 +454,154 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
           !identical(controller, _cameraController)) {
         return;
       }
-      setState(() => _detectionMessage = 'Detection frame failed: $error');
+      if (fromVideoRecording) _videoFrameErrors++;
+      setState(() {
+        _detectionMessage = 'Detection frame failed: $error';
+        if (fromVideoRecording) {
+          _videoMessage = 'Video frames received: $_videoFramesReceived • analyzed: $_videoFramesProcessed • errors: $_videoFrameErrors';
+        }
+      });
     }
   }
 
-  Future<void> _startVideoRecording() async {
+  CameraFrameRotation? _frameRotation(
+    CameraImage frame,
+    CameraController controller,
+  ) {
+    return rotationForFrame(
+      width: frame.width,
+      height: frame.height,
+      sensorOrientation: controller.description.sensorOrientation,
+      isFrontCamera:
+          controller.description.lensDirection == CameraLensDirection.front,
+      deviceOrientation: controller.value.deviceOrientation,
+    );
+  }
+
+  NormalizedRect _displayToRawRect(
+    NormalizedRect rect,
+    CameraFrameRotation? rotation,
+  ) {
+    return switch (rotation) {
+      CameraFrameRotation.cw90 => NormalizedRect.fromLTRB(
+          rect.top, 1 - rect.right, rect.bottom, 1 - rect.left),
+      CameraFrameRotation.cw180 => NormalizedRect.fromLTRB(
+          1 - rect.right, 1 - rect.bottom, 1 - rect.left, 1 - rect.top),
+      CameraFrameRotation.cw270 => NormalizedRect.fromLTRB(
+          1 - rect.bottom, rect.left, 1 - rect.top, rect.right),
+      null => rect,
+    };
+  }
+
+  NormalizedRect _rawToDisplayRect(
+    NormalizedRect rect,
+    CameraFrameRotation? rotation,
+  ) {
+    return switch (rotation) {
+      CameraFrameRotation.cw90 => NormalizedRect.fromLTRB(
+          1 - rect.bottom, rect.left, 1 - rect.top, rect.right),
+      CameraFrameRotation.cw180 => NormalizedRect.fromLTRB(
+          1 - rect.right, 1 - rect.bottom, 1 - rect.left, 1 - rect.top),
+      CameraFrameRotation.cw270 => NormalizedRect.fromLTRB(
+          rect.top, 1 - rect.right, rect.bottom, 1 - rect.left),
+      null => rect,
+    };
+  }
+
+  void _selectPersonAt(Offset position, Size viewSize) {
+    final imageSize = _detectionImageSize;
+    final frame = _latestCameraFrame;
+    final controller = _cameraController;
+    if (imageSize == null ||
+        frame == null ||
+        frame.planes.isEmpty ||
+        controller == null ||
+        !_cameraState.isReady) {
+      return;
+    }
+
+    final isFrontCamera = _cameras.isNotEmpty &&
+        _cameras[_activeCameraIndex].lensDirection == CameraLensDirection.front;
+    final selectedPersonId = hitTestTrackedPerson(
+      people: _trackedPeople,
+      position: position,
+      imageSize: imageSize,
+      viewSize: viewSize,
+      mirror: isFrontCamera,
+    );
+    TrackedPerson? selectedPerson;
+    for (final person in _trackedPeople) {
+      if (person.trackId == selectedPersonId) {
+        selectedPerson = person;
+        break;
+      }
+    }
+
+    // Invert the same center-crop transform used by CameraPreview and the
+    // overlay, then create a small ROI when the tap is not on a detected person.
+    final scale = (viewSize.width / imageSize.width) >
+            (viewSize.height / imageSize.height)
+        ? viewSize.width / imageSize.width
+        : viewSize.height / imageSize.height;
+    final offsetX = (viewSize.width - imageSize.width * scale) / 2;
+    final offsetY = (viewSize.height - imageSize.height * scale) / 2;
+    var imageX = (position.dx - offsetX) / scale;
+    final imageY = (position.dy - offsetY) / scale;
+    if (isFrontCamera) imageX = imageSize.width - imageX;
+    final normalizedX = (imageX / imageSize.width).clamp(0.0, 1.0).toDouble();
+    final normalizedY = (imageY / imageSize.height).clamp(0.0, 1.0).toDouble();
+
+    final selectedLabel = selectedPerson?.detection.label.toLowerCase();
+    // Vehicle detections cover the whole vehicle. Use the actual tapped
+    // sub-region instead, so a tap on a visible plate can lock the plate area
+    // rather than the entire car. Other recognized objects use their model box.
+    final useTapRegion = selectedPerson == null ||
+        const {'car', 'truck', 'bus', 'motorcycle'}.contains(selectedLabel);
+    final target = useTapRegion
+        ? (() {
+            final sidePixels = (imageSize.width < imageSize.height
+                    ? imageSize.width
+                    : imageSize.height) *
+                (selectedPerson == null ? 0.16 : 0.08);
+            final halfWidth = sidePixels / imageSize.width / 2;
+            final halfHeight = sidePixels / imageSize.height / 2;
+            return NormalizedRect.fromLTRB(
+              normalizedX - halfWidth,
+              normalizedY - halfHeight,
+              normalizedX + halfWidth,
+              normalizedY + halfHeight,
+            );
+          })()
+        : selectedPerson.detection.box;
+
+    final plane = frame.planes.first;
+    final rawTarget = _displayToRawRect(target, _frameRotation(frame, controller));
+    final locked = _objectTracker.select(
+      luma: plane.bytes,
+      width: frame.width,
+      height: frame.height,
+      rowStride: plane.bytesPerRow,
+      pixelStride: plane.bytesPerPixel ?? 1,
+      target: rawTarget,
+    );
+    setState(() {
+      _selectedTrackId = selectedPersonId;
+      _selectedTargetBox = locked == null
+          ? null
+          : _rawToDisplayRect(locked, _frameRotation(frame, controller));
+      _targetTrackingLost = locked == null;
+      _detectionMessage = locked == null
+          ? 'Could not initialize visual lock. Tap a larger visible area.'
+          : selectedPersonId == null
+              ? 'Visual target locked. Tracking the tapped image region.'
+              : 'Detected object and visual target locked • ID $selectedPersonId.';
+    });
+  }
+
+  Future<void> _startVideoRecording() =>
+      _cameraOperations.run(_startVideoRecordingNow);
+
+  Future<void> _startVideoRecordingNow() async {
     final controller = _cameraController;
     if (_isVideoBusy || _isVideoRecording || controller == null ||
         !controller.value.isInitialized || controller.value.isRecordingVideo) {
@@ -390,9 +610,41 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     setState(() {
       _isVideoBusy = true;
       _videoMessage = null;
+      _lastVideoPath = null;
+      _lastAudioPath = null;
+      _lastRecordingPath = null;
     });
+
+    var microphonePermissionGranted = false;
+    String? microphoneWarning;
+    var audioStarted = false;
+    RecordingSessionPaths? session;
     try {
+      final documents = await getApplicationDocumentsDirectory();
+      final recordingsDirectory = Directory('${documents.path}/recordings');
+      await Directory('${recordingsDirectory.path}/videos').create(recursive: true);
+      session = RecordingSessionPaths.fromTimestamp(
+        rootDirectory: recordingsDirectory.path,
+        timestamp: DateTime.now().millisecondsSinceEpoch,
+      );
+
+      // Ask before video starts so a permission dialog cannot create a silent
+      // opening segment in the video.
+      if (_automaticAudioRecording) {
+        try {
+          microphonePermissionGranted = await _recorder.hasPermission();
+          if (!microphonePermissionGranted) {
+            microphoneWarning = 'Microphone permission denied. Video will be recorded without audio.';
+          }
+        } catch (error) {
+          microphoneWarning = 'Microphone unavailable. Video will continue silently: $error';
+        }
+      }
+
       await _stopPersonDetectionStream(controller: controller);
+      _videoFramesReceived = 0;
+      _videoFramesProcessed = 0;
+      _videoFrameErrors = 0;
       _motionAnalyzer.reset();
       _motionFrameGate.reset();
       _lastMotionUiUpdateMs = -1;
@@ -400,37 +652,159 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       _frameGate.reset();
       await controller.startVideoRecording(
         onAvailable: (image) {
-          _handleCameraFrame(image, controller, generation);
+          _handleCameraFrame(
+            image,
+            controller,
+            generation,
+            fromVideoRecording: true,
+          );
         },
       );
+      final videoStartedAt = DateTime.now();
+
+      DateTime? audioStartedAt;
+      if (_automaticAudioRecording && microphonePermissionGranted) {
+        try {
+          await Directory('${recordingsDirectory.path}/audio').create(recursive: true);
+          await _recorder.start(
+            const RecordConfig(encoder: AudioEncoder.aacLc),
+            path: session.audioPath,
+          );
+          audioStarted = true;
+          audioStartedAt = DateTime.now();
+        } catch (error) {
+          microphoneWarning = 'Video is recording, but microphone capture failed: $error';
+          try {
+            final partial = File(session.audioPath);
+            if (await partial.exists()) await partial.delete();
+          } catch (_) {
+            // Keep the camera recording even if cleanup of a partial audio
+            // file is not possible.
+          }
+        }
+      }
+
+      final metadata = <String, Object?>{
+        'recordingId': session.id,
+        'videoFile': session.videoPath,
+        'audioFile': audioStarted ? session.audioPath : null,
+        'videoStartedAt': videoStartedAt.toIso8601String(),
+        'audioStartedAt': audioStartedAt?.toIso8601String(),
+        'audioStartOffsetMs': audioStartedAt?.difference(videoStartedAt).inMilliseconds,
+      };
+      try {
+        await File(session.metadataPath).writeAsString(jsonEncode(metadata));
+      } catch (error) {
+        microphoneWarning = [
+          if (microphoneWarning != null) microphoneWarning,
+          'Recording metadata could not be saved: $error',
+        ].join(' ');
+      }
+
       if (!mounted) return;
       setState(() {
         _isVideoRecording = true;
-        _videoMessage = 'Video recording is active. No microphone audio is captured.';
+        _isRecording = audioStarted;
+        _activeRecordingSession = session;
+        _lastRecordingPath = audioStarted ? session?.audioPath : null;
+        _videoMessage = microphoneWarning ??
+            (audioStarted
+                ? 'Video and separate M4A audio are recording.'
+                : _automaticAudioRecording
+                    ? 'Video is recording without microphone audio.'
+                    : 'Video recording is active. Audio capture is disabled in settings.');
       });
     } catch (error) {
+      if (audioStarted) {
+        try {
+          await _recorder.stop();
+        } catch (_) {
+          // The recorder may already have stopped after a platform failure.
+        }
+      }
       if (!mounted) return;
-      setState(() => _videoMessage = 'Could not start video: $error');
+      setState(() {
+        _isRecording = false;
+        _isVideoRecording = false;
+        _videoMessage = 'Could not start video recording: $error';
+      });
     } finally {
       if (mounted) {
         setState(() => _isVideoBusy = false);
-        if (!_isVideoRecording) unawaited(_startPersonDetectionStream());
+        if (!_isVideoRecording) await _startPersonDetectionStream();
       }
     }
   }
 
-  Future<void> _stopVideoRecording({bool resumeDetection = true}) async {
+  Future<void> _stopVideoRecording({bool resumeDetection = true}) =>
+      _cameraOperations.run(() => _stopVideoRecordingNow(resumeDetection: resumeDetection));
+
+  Future<void> _stopVideoRecordingNow({bool resumeDetection = true}) async {
     final controller = _cameraController;
     if (_isVideoBusy || !_isVideoRecording || controller == null) return;
     setState(() => _isVideoBusy = true);
+    String? audioPath;
+    String? audioWarning;
+    DateTime? audioStoppedAt;
     try {
+      final session = _activeRecordingSession;
+      if (_isRecording) {
+        try {
+          audioPath = await _recorder.stop() ?? _lastRecordingPath;
+          _isRecording = false;
+          audioStoppedAt = DateTime.now();
+          if (audioPath != null) {
+            final audioFile = File(audioPath);
+            if (!await audioFile.exists() || await audioFile.length() == 0) {
+              audioWarning = 'The audio file was empty or could not be verified.';
+              audioPath = null;
+            }
+          }
+        } catch (error) {
+          _isRecording = false;
+          audioWarning = 'Video saved, but audio finalization failed: $error';
+        }
+      }
+
       final temporaryFile = await controller.stopVideoRecording();
       await _stopPersonDetectionStream(controller: controller);
-      final directory = await getApplicationDocumentsDirectory();
-      final videoDirectory = Directory('${directory.path}/recordings/videos');
-      await videoDirectory.create(recursive: true);
-      final destination = '${videoDirectory.path}/object-lock-${DateTime.now().millisecondsSinceEpoch}.mp4';
-      final savedFile = await File(temporaryFile.path).copy(destination);
+      if (session == null) {
+        throw StateError('Recording session metadata is missing.');
+      }
+      final savedFile = await File(temporaryFile.path).copy(session.videoPath);
+      if (!await savedFile.exists() || await savedFile.length() == 0) {
+        throw FileSystemException('Recorded video is missing or empty.', savedFile.path);
+      }
+
+      String? metadataWarning;
+      try {
+        final metadataFile = File(session.metadataPath);
+        final decodedMetadata = await metadataFile.exists()
+            ? jsonDecode(await metadataFile.readAsString())
+            : null;
+        final metadata = decodedMetadata is Map
+            ? Map<String, dynamic>.from(decodedMetadata)
+            : <String, dynamic>{};
+        metadata.addAll({
+          'recordingId': session.id,
+          'videoFile': savedFile.path,
+          'audioFile': audioPath,
+          'videoStoppedAt': DateTime.now().toIso8601String(),
+          'audioStoppedAt': audioStoppedAt?.toIso8601String(),
+          'audioStatus': audioPath == null ? 'unavailable' : 'saved',
+        });
+        await metadataFile.writeAsString(jsonEncode(metadata));
+      } catch (error) {
+        metadataWarning = 'Recording metadata could not be finalized: $error';
+      }
+
+      var galleryMessage = 'Video saved locally, but not yet added to Gallery.';
+      try {
+        await Gal.putVideo(savedFile.path, album: 'Object Lock AI');
+        galleryMessage = 'Video saved to Gallery.';
+      } catch (galleryError) {
+        galleryMessage = 'Video saved in the app, but Gallery export failed: $galleryError';
+      }
       try {
         await File(temporaryFile.path).delete();
       } on FileSystemException {
@@ -439,95 +813,255 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       if (!mounted) return;
       setState(() {
         _isVideoRecording = false;
+        _isRecording = false;
         _lastVideoPath = savedFile.path;
-        _videoMessage = 'Video saved locally as MP4.';
+        _lastAudioPath = audioPath;
+        _lastRecordingPath = audioPath;
+        _activeRecordingSession = null;
+        _videoMessage = [
+          galleryMessage,
+          if (audioPath == null) 'Audio was not saved.' else 'Separate M4A audio saved.',
+          if (audioWarning != null) audioWarning,
+          if (metadataWarning != null) metadataWarning,
+        ].join(' ');
       });
     } catch (error) {
       if (!mounted) return;
-      setState(() => _videoMessage = 'Could not save video: $error');
+      setState(() {
+        _isRecording = false;
+        _activeRecordingSession = null;
+        if (audioPath != null) _lastAudioPath = audioPath;
+        _videoMessage = 'Could not finalize the recording: $error';
+      });
     } finally {
+      if (_isRecording) {
+        try {
+          final path = await _recorder.stop();
+          if (path != null) _lastAudioPath = path;
+        } catch (_) {
+          // Audio may already have been stopped by the platform.
+        }
+      }
+      _isRecording = false;
       if (mounted) {
         setState(() {
           _isVideoBusy = false;
           _isVideoRecording = false;
         });
-        if (resumeDetection) unawaited(_startPersonDetectionStream());
+        if (resumeDetection) await _startPersonDetectionStream();
       }
     }
   }
 
   Future<void> _switchCamera() async {
-    if (_cameras.length < 2 || !_cameraState.isReady || _isVideoRecording) return;
+    if (_cameras.length < 2 || !_cameraState.isReady) return;
     final nextIndex = (_activeCameraIndex + 1) % _cameras.length;
-    await _initializeCamera(requestedIndex: nextIndex);
+    await _cameraOperations.run(() async {
+      if (!mounted || !_cameraState.isReady || _isVideoRecording || _isVideoBusy) {
+        return;
+      }
+      await _initializeCameraNow(requestedIndex: nextIndex);
+    });
   }
 
-  Future<void> _startRecording() async {
-    if (_isBusy || _isRecording) return;
-    setState(() {
-      _isBusy = true;
-      _message = null;
-    });
-
+  Future<void> _setZoom(double value) async {
+    final controller = _cameraController;
+    if (controller == null || !_cameraState.isReady) return;
+    final next = value.clamp(_minZoomLevel, _maxZoomLevel).toDouble();
     try {
-      final hasPermission = await _recorder.hasPermission();
-      if (!hasPermission) {
-        throw Exception('Microphone permission was not granted.');
-      }
-
-      final directory = await getApplicationDocumentsDirectory();
-      final audioDirectory = Directory('${directory.path}/recordings');
-      await audioDirectory.create(recursive: true);
-      final filePath =
-          '${audioDirectory.path}/object-lock-${DateTime.now().millisecondsSinceEpoch}.m4a';
-
-      await _recorder.start(
-        const RecordConfig(encoder: AudioEncoder.aacLc),
-        path: filePath,
-      );
-
-      if (!mounted) return;
-      setState(() {
-        _isRecording = true;
-        _lastRecordingPath = filePath;
-        _message = 'Recording microphone audio on this device.';
-      });
+      await controller.setZoomLevel(next);
+      if (mounted) setState(() => _zoomLevel = next);
     } catch (error) {
-      if (!mounted) return;
-      setState(() => _message = 'Could not start recording: $error');
-    } finally {
-      if (mounted) setState(() => _isBusy = false);
+      if (mounted) setState(() => _cameraControlMessage = 'Zoom unavailable: $error');
     }
   }
 
-  Future<void> _stopRecording() async {
-    if (_isBusy || !_isRecording) return;
-    setState(() => _isBusy = true);
+  Future<void> _stepZoom(double delta) => _setZoom(_zoomLevel + delta);
+
+  Future<void> _toggleFlash() async {
+    final controller = _cameraController;
+    if (controller == null || !_cameraState.isReady) return;
+    final next = !_flashEnabled;
     try {
-      final path = await _recorder.stop();
-      if (!mounted) return;
-      setState(() {
-        _isRecording = false;
-        _lastRecordingPath = path ?? _lastRecordingPath;
-        _message = path == null
-            ? 'Recording stopped. No file path was returned.'
-            : 'Recording saved on this device.';
-      });
+      await controller.setFlashMode(next ? FlashMode.torch : FlashMode.off);
+      if (mounted) setState(() { _flashEnabled = next; _cameraControlMessage = null; });
     } catch (error) {
-      if (!mounted) return;
-      setState(() => _message = 'Could not stop recording: $error');
-    } finally {
-      if (mounted) setState(() => _isBusy = false);
+      if (mounted) setState(() => _cameraControlMessage = 'Flash unavailable on this camera: $error');
+    }
+  }
+
+  void _showCameraSettings() {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF10152B),
+      showDragHandle: true,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, setSheetState) => Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text('Camera settings', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 18),
+              Row(children: [
+                const Icon(Icons.zoom_in), const SizedBox(width: 12),
+                Expanded(child: Slider(
+                  min: _minZoomLevel,
+                  max: _maxZoomLevel > _minZoomLevel ? _maxZoomLevel : _minZoomLevel + 0.01,
+                  value: _zoomLevel.clamp(_minZoomLevel, _maxZoomLevel > _minZoomLevel ? _maxZoomLevel : _minZoomLevel + 0.01).toDouble(),
+                  onChanged: _maxZoomLevel > _minZoomLevel ? (value) { setSheetState(() {}); unawaited(_setZoom(value)); } : null,
+                )),
+                Text('${_zoomLevel.toStringAsFixed(1)}×'),
+              ]),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Torch / flash'), value: _flashEnabled,
+                onChanged: (value) async { await _toggleFlash(); setSheetState(() {}); },
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Automatically record separate audio'),
+                subtitle: const Text('Save a matching M4A file. Applies to the next recording.'),
+                value: _automaticAudioRecording,
+                onChanged: (_isVideoRecording || _isVideoBusy) ? null : (value) async {
+                  await _setAutomaticAudioRecording(value);
+                  setSheetState(() {});
+                },
+              ),
+              if (_cameraControlMessage != null) Text(_cameraControlMessage!, style: const TextStyle(color: Colors.orangeAccent)),
+              const SizedBox(height: 8),
+              Text('Detection: ${_detectionMessage ?? 'Initializing'}', maxLines: 2, overflow: TextOverflow.ellipsis),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _initializeApp() async {
+    await _loadAudioPreference();
+    if (mounted) await _initializeCamera();
+  }
+
+  Future<void> _loadAudioPreference() async {
+    try {
+      final directory = await getApplicationSupportDirectory();
+      final file = File('${directory.path}/camera-audio-enabled.txt');
+      if (!await file.exists()) return;
+      final enabled = (await file.readAsString()).trim() == 'true';
+      if (mounted) setState(() => _automaticAudioRecording = enabled);
+    } catch (_) {
+      // Keep the safe, user-visible default: automatic audio is enabled.
+    }
+  }
+
+  Future<void> _setAutomaticAudioRecording(bool enabled) async {
+    setState(() => _automaticAudioRecording = enabled);
+    try {
+      final directory = await getApplicationSupportDirectory();
+      await File('${directory.path}/camera-audio-enabled.txt')
+          .writeAsString(enabled ? 'true' : 'false');
+    } catch (error) {
+      if (mounted) {
+        setState(() => _cameraControlMessage = 'Could not save audio setting: $error');
+      }
+    }
+  }
+
+  void _showShareOptions() {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF10152B),
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text('Share recording', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+              if (_lastVideoPath != null)
+                ListTile(
+                  leading: const Icon(Icons.videocam_outlined),
+                  title: const Text('Video only (silent)'),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    unawaited(_shareRecording(includeVideo: true, includeAudio: false));
+                  },
+                ),
+              if (_lastAudioPath != null)
+                ListTile(
+                  leading: const Icon(Icons.graphic_eq),
+                  title: const Text('Audio only (M4A)'),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    unawaited(_shareRecording(includeVideo: false, includeAudio: true));
+                  },
+                ),
+              if (_lastVideoPath != null && _lastAudioPath != null)
+                ListTile(
+                  leading: const Icon(Icons.attach_file),
+                  title: const Text('Both files together'),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    unawaited(_shareRecording(includeVideo: true, includeAudio: true));
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _shareRecording({
+    required bool includeVideo,
+    required bool includeAudio,
+  }) async {
+    final files = <XFile>[];
+    if (includeVideo && _lastVideoPath != null &&
+        await File(_lastVideoPath!).exists()) {
+      files.add(XFile(_lastVideoPath!));
+    }
+    if (includeAudio && _lastAudioPath != null &&
+        await File(_lastAudioPath!).exists()) {
+      files.add(XFile(_lastAudioPath!));
+    }
+    if (files.isEmpty) {
+      if (mounted) setState(() => _videoMessage = 'The selected recording file is not available.');
+      return;
+    }
+    try {
+      await SharePlus.instance.share(
+        ShareParams(files: files, title: 'Share Object Lock recording'),
+      );
+    } catch (error) {
+      if (mounted) setState(() => _videoMessage = 'Could not open the share sheet: $error');
     }
   }
 
   Future<void> _disposeRecorder() async {
-    if (_isRecording) await _recorder.stop();
+    if (_isRecording) {
+      try {
+        await _recorder.stop();
+      } catch (_) {
+        // The recorder may already have stopped during lifecycle teardown.
+      }
+    }
     await _recorder.dispose();
   }
 
   Future<void> _disposeCameraResources(CameraController? controller) async {
     await _stopPersonDetectionStream(controller: controller);
+    if (controller?.value.isRecordingVideo ?? false) {
+      try {
+        await controller!.stopVideoRecording();
+      } catch (_) {
+        // The camera plugin may already have stopped during teardown.
+      }
+    }
     await controller?.dispose();
     await _personDetector.dispose();
   }
@@ -538,7 +1072,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     ++_cameraGeneration;
     final controller = _cameraController;
     _cameraController = null;
-    unawaited(_disposeCameraResources(controller));
+    unawaited(_cameraOperations.run(() => _disposeCameraResources(controller)));
     unawaited(_disposeRecorder());
     super.dispose();
   }
@@ -546,10 +1080,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   Widget _buildCameraPreview() {
     final controller = _cameraController;
     if (_cameraState.isReady && controller != null) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(20),
-        child: CameraPreview(controller),
-      );
+      return CameraPreview(controller);
     }
 
     final isInitializing =
@@ -563,69 +1094,133 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       CameraSessionStatus.ready => 'Camera ready',
     };
 
-    return Container(
-      decoration: BoxDecoration(
-        color: const Color(0xFF11152E),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: const Color(0xFF343A60)),
-      ),
-      alignment: Alignment.center,
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            isInitializing ? Icons.camera : Icons.no_photography_outlined,
-            size: 52,
-            color: const Color(0xFF20C6C1),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxHeight < 180;
+        final contentPadding = compact ? 8.0 : 16.0;
+        final iconSize = compact ? 32.0 : 52.0;
+        final titleGap = compact ? 6.0 : 14.0;
+        final actionGap = compact ? 8.0 : 16.0;
+
+        return Container(
+          decoration: BoxDecoration(
+            color: const Color(0xFF11152E),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: const Color(0xFF343A60)),
           ),
-          const SizedBox(height: 14),
-          Text(title, textAlign: TextAlign.center),
-          if (_cameraState.message != null) ...[
-            const SizedBox(height: 8),
-            Text(
-              _cameraState.message!,
-              textAlign: TextAlign.center,
-              style: const TextStyle(color: Colors.white70),
+          alignment: Alignment.center,
+          padding: EdgeInsets.all(contentPadding),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  isInitializing ? Icons.camera : Icons.no_photography_outlined,
+                  size: iconSize,
+                  color: const Color(0xFF20C6C1),
+                ),
+                SizedBox(height: titleGap),
+                Text(
+                  title,
+                  textAlign: TextAlign.center,
+                  maxLines: compact ? 1 : 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                if (_cameraState.message != null) ...[
+                  SizedBox(height: compact ? 4 : 8),
+                  Text(
+                    _cameraState.message!,
+                    textAlign: TextAlign.center,
+                    maxLines: compact ? 1 : 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white70),
+                  ),
+                ],
+                if (isInitializing) ...[
+                  SizedBox(height: actionGap),
+                  SizedBox(
+                    width: compact ? 18 : 28,
+                    height: compact ? 18 : 28,
+                    child: const CircularProgressIndicator(strokeWidth: 2.5),
+                  ),
+                ] else if (_cameraState.canRetry) ...[
+                  SizedBox(height: actionGap),
+                  if (compact)
+                    TextButton.icon(
+                      onPressed: () => unawaited(_initializeCamera()),
+                      icon: const Icon(Icons.refresh, size: 16),
+                      label: const Text('Retry'),
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        minimumSize: const Size(0, 32),
+                      ),
+                    )
+                  else
+                    FilledButton.icon(
+                      onPressed: () => unawaited(_initializeCamera()),
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('Retry camera'),
+                    ),
+                ],
+              ],
             ),
-          ],
-          if (isInitializing) ...[
-            const SizedBox(height: 16),
-            const CircularProgressIndicator(),
-          ] else if (_cameraState.canRetry) ...[
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: () => unawaited(_initializeCamera()),
-              icon: const Icon(Icons.refresh),
-              label: const Text('Retry camera'),
-            ),
-          ],
-        ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _glassPanel(Widget child, {BorderRadius radius = const BorderRadius.all(Radius.circular(22))}) {
+    return ClipRRect(
+      borderRadius: radius,
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: const Color(0xCC090B20),
+            borderRadius: radius,
+            border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
+          ),
+          child: child,
+        ),
       ),
+    );
+  }
+
+  Widget _glassIconButton({
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback? onPressed,
+    Color? color,
+    bool prominent = false,
+  }) {
+    return _glassPanel(
+      IconButton(
+        tooltip: tooltip,
+        onPressed: onPressed,
+        icon: Icon(icon, color: color ?? Colors.white, size: prominent ? 28 : 23),
+        padding: const EdgeInsets.all(10),
+        constraints: BoxConstraints.tightFor(
+          width: prominent ? 58 : 48,
+          height: prominent ? 58 : 48,
+        ),
+      ),
+      radius: BorderRadius.circular(prominent ? 29 : 18),
     );
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(
-          title: const Text('OBJECT LOCK AI'),
-          actions: [
-            IconButton(
-              tooltip: 'Switch camera',
-              onPressed: _cameras.length > 1 && _cameraState.isReady
-                  ? _switchCamera
-                  : null,
-              icon: const Icon(Icons.cameraswitch),
-            ),
-          ],
-        ),
-        body: SafeArea(
-          child: Column(
-            children: [
-              Expanded(
-                flex: 6,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+        backgroundColor: const Color(0xFF090B20),
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            Positioned.fill(
+              child: LayoutBuilder(
+                builder: (context, constraints) => GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTapUp: (details) => _selectPersonAt(details.localPosition, constraints.biggest),
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
@@ -637,36 +1232,12 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                               painter: PersonOverlayPainter(
                                 people: _trackedPeople,
                                 imageSize: _detectionImageSize!,
-                                mirror: _cameras.isNotEmpty &&
-                                    _cameras[_activeCameraIndex].lensDirection ==
-                                        CameraLensDirection.front,
+                                mirror: _cameras.isNotEmpty && _cameras[_activeCameraIndex].lensDirection == CameraLensDirection.front,
+                                selectedTrackId: _selectedTrackId,
+                                selectedTargetBox: _selectedTargetBox,
+                                targetTrackingLost: _targetTrackingLost,
                               ),
                               child: const SizedBox.expand(),
-                            ),
-                          ),
-                        ),
-                      if (_cameraState.isReady)
-                        Positioned(
-                          left: 12,
-                          top: 12,
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.65),
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                            child: const Padding(
-                              padding: EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 7,
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(Icons.circle, color: Colors.greenAccent, size: 9),
-                                  SizedBox(width: 7),
-                                  Text('LIVE CAMERA'),
-                                ],
-                              ),
                             ),
                           ),
                         ),
@@ -674,147 +1245,175 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                   ),
                 ),
               ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: Row(
-                  children: [
-                    const Icon(Icons.info_outline, size: 18),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        '${_detectionMessage ?? 'On-device person detection is initializing.'}\n$_motionMessage',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
+            ),
+            Positioned(
+              top: 0, left: 0, right: 0,
+              child: SafeArea(
+                bottom: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Row(
-                          children: [
-                            Icon(
-                              Icons.videocam,
-                              color: _isVideoRecording ? Colors.redAccent : null,
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                _isVideoRecording
-                                    ? 'VIDEO RECORDING ACTIVE'
-                                    : 'VIDEO RECORDING OFF',
-                                style: const TextStyle(fontWeight: FontWeight.w600),
-                              ),
-                            ),
-                            if (_isVideoRecording)
-                              const Text('● REC', style: TextStyle(color: Colors.redAccent)),
-                          ],
+                        _glassPanel(
+                          const Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                            child: Row(mainAxisSize: MainAxisSize.min, children: [
+                              Icon(Icons.center_focus_strong, color: Color(0xFF20C6C1), size: 19),
+                              SizedBox(width: 8),
+                              Text('OBJECT LOCK AI', style: TextStyle(fontWeight: FontWeight.w800, letterSpacing: 0.8)),
+                            ]),
+                          ),
+                          radius: BorderRadius.circular(18),
                         ),
-                        const SizedBox(height: 8),
-                        const Text('Records silent MP4 video from the live camera and saves it locally.'),
-                        const SizedBox(height: 10),
-                        FilledButton.icon(
-                          onPressed: _isVideoBusy || !_cameraState.isReady
-                              ? null
-                              : (_isVideoRecording ? _stopVideoRecording : _startVideoRecording),
-                          icon: Icon(_isVideoRecording ? Icons.stop : Icons.fiber_manual_record),
-                          label: Text(_isVideoRecording ? 'Stop video recording' : 'Start video recording'),
+                        const SizedBox(width: 10),
+                        _glassIconButton(
+                          icon: Icons.cameraswitch, tooltip: 'Switch camera',
+                          onPressed: _cameras.length > 1 && _cameraState.isReady && !_isVideoRecording ? _switchCamera : null,
                         ),
-                        if (_isVideoBusy) const LinearProgressIndicator(),
-                        if (_videoMessage != null) ...[
-                          const SizedBox(height: 8),
-                          Text(_videoMessage!, textAlign: TextAlign.center),
-                        ],
-                        if (_lastVideoPath != null) ...[
-                          const SizedBox(height: 6),
-                          const Text('Latest saved MP4:'),
-                          SelectableText(_lastVideoPath!, textAlign: TextAlign.center),
-                        ],
+                        const SizedBox(width: 8),
+                        _glassIconButton(
+                          icon: Icons.settings, tooltip: 'Camera settings',
+                          onPressed: _cameraState.isReady ? _showCameraSettings : null,
+                        ),
                       ],
                     ),
                   ),
                 ),
               ),
-              Flexible(
-                flex: 4,
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-                  child: Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
+            ),
+            Positioned(
+              left: 14, top: MediaQuery.paddingOf(context).top + 68,
+              child: _glassPanel(
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(Icons.circle, size: 8, color: _cameraState.isReady ? Colors.greenAccent : Colors.orangeAccent),
+                    const SizedBox(width: 7),
+                    Text(_cameraState.isReady ? 'LIVE' : 'CAMERA ${_cameraState.status.name.toUpperCase()}',
+                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                  ]),
+                ),
+                radius: BorderRadius.circular(16),
+              ),
+            ),
+            Positioned(
+              left: 10, right: 10, bottom: 0,
+              child: SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: _glassPanel(
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
                       child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          Row(
-                            children: [
-                              Icon(
-                                _isRecording
-                                    ? Icons.fiber_manual_record
-                                    : Icons.mic_none,
-                                color: _isRecording ? Colors.redAccent : null,
+                          Row(children: [
+                            Expanded(child: Text(
+                              _detectionMessage ?? 'Object detection is initializing.',
+                              maxLines: 1, overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 11, color: Colors.white70),
+                            )),
+                            if (_isVideoRecording)
+                              Text(
+                                _isRecording ? '● REC • MIC' : '● REC • VIDEO',
+                                style: const TextStyle(color: Colors.redAccent, fontWeight: FontWeight.w800),
                               ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Text(
-                                  _isRecording
-                                      ? 'MICROPHONE RECORDING ACTIVE'
-                                      : 'Microphone recording is off',
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
+                          ]),
+                          Padding(
+                            padding: const EdgeInsets.only(top: 3, bottom: 8),
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                _motionMessage,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 10, color: Colors.white54),
+                              ),
+                            ),
+                          ),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                            children: [
+                              _glassIconButton(
+                                icon: _flashEnabled ? Icons.flash_on : Icons.flash_off,
+                                tooltip: _flashEnabled ? 'Turn flash off' : 'Turn flash on',
+                                onPressed: _cameraState.isReady ? _toggleFlash : null,
+                                color: _flashEnabled ? const Color(0xFFE5B982) : null,
+                              ),
+                              _glassIconButton(
+                                icon: Icons.zoom_out, tooltip: 'Zoom out',
+                                onPressed: _zoomLevel > _minZoomLevel ? () => _stepZoom(-0.5) : null,
+                              ),
+                              _glassIconButton(
+                                icon: _isVideoRecording ? Icons.stop : Icons.fiber_manual_record,
+                                tooltip: _isVideoRecording ? 'Stop video' : 'Start video',
+                                onPressed: _isVideoBusy || !_cameraState.isReady ? null : (_isVideoRecording ? _stopVideoRecording : _startVideoRecording),
+                                color: Colors.redAccent, prominent: true,
+                              ),
+                              _glassIconButton(
+                                icon: Icons.zoom_in, tooltip: 'Zoom in',
+                                onPressed: _zoomLevel < _maxZoomLevel ? () => _stepZoom(0.5) : null,
                               ),
                             ],
                           ),
-                          const SizedBox(height: 8),
-                          const Text(
-                            'Audio starts only when you press Start. '
-                            'It is saved locally and is not synced to video yet.',
-                          ),
-                          const SizedBox(height: 16),
-                          FilledButton.icon(
-                            onPressed: _isBusy
-                                ? null
-                                : (_isRecording
-                                    ? _stopRecording
-                                    : _startRecording),
-                            icon: Icon(_isRecording ? Icons.stop : Icons.mic),
-                            label: Text(
-                              _isRecording
-                                  ? 'Stop recording'
-                                  : 'Start recording',
-                            ),
-                          ),
-                          if (_isBusy) const LinearProgressIndicator(),
-                          if (_message != null) ...[
-                            const SizedBox(height: 12),
-                            Text(_message!, textAlign: TextAlign.center),
-                          ],
-                          if (_lastRecordingPath != null) ...[
+                          if (_lastVideoPath != null || _lastAudioPath != null) ...[
                             const SizedBox(height: 8),
-                            const Text(
-                              'Latest local file:',
-                              style: TextStyle(fontWeight: FontWeight.w600),
-                            ),
-                            SelectableText(
-                              _lastRecordingPath!,
-                              textAlign: TextAlign.center,
+                            SizedBox(
+                              width: double.infinity,
+                              child: OutlinedButton.icon(
+                                onPressed: _showShareOptions,
+                                icon: const Icon(Icons.share_outlined, size: 18),
+                                label: const Text('Share saved recording'),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: Colors.white,
+                                  side: BorderSide(color: Colors.white.withValues(alpha: 0.24)),
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                              ),
                             ),
                           ],
+                          if (_videoMessage != null || _cameraControlMessage != null) ...[
+                            const SizedBox(height: 7),
+                            Text(
+                              _cameraControlMessage ?? _videoMessage!,
+                              maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center,
+                              style: const TextStyle(fontSize: 10, color: Colors.white70),
+                            ),
+                          ],
+                          if (_isVideoRecording)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 5),
+                              child: Text(
+                                'Frames: $_videoFramesReceived  •  analyzed: $_videoFramesProcessed  •  errors: $_videoFrameErrors',
+                                style: const TextStyle(fontSize: 10, color: Colors.white60),
+                              ),
+                            ),
+                          if (_lastVideoPath != null || _lastAudioPath != null)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 4),
+                              child: Text(
+                                _lastVideoPath != null && _lastAudioPath != null
+                                    ? 'Silent video + separate M4A saved'
+                                    : _lastVideoPath != null
+                                        ? 'Silent video saved'
+                                        : 'Separate M4A audio saved',
+                                style: const TextStyle(fontSize: 10, color: Colors.white60),
+                              ),
+                            ),
                         ],
                       ),
                     ),
+                    radius: BorderRadius.circular(26),
                   ),
                 ),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       );
 }

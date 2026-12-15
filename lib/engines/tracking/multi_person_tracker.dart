@@ -1,6 +1,6 @@
 import '../../core/geometry/normalized_rect.dart';
 
-/// One person detection emitted by any detector backend.
+/// One object detection emitted by any detector backend.
 ///
 /// Coordinates are normalized to the camera frame. [confidence] is the
 /// detector's confidence, not an identity confidence.
@@ -8,6 +8,7 @@ class PersonDetection {
   PersonDetection({
     required this.box,
     required this.confidence,
+    this.label = 'person',
   }) {
     if (!confidence.isFinite || confidence < 0 || confidence > 1) {
       throw ArgumentError.value(confidence, 'confidence', 'Must be in [0, 1].');
@@ -16,9 +17,10 @@ class PersonDetection {
 
   final NormalizedRect box;
   final double confidence;
+  final String label;
 }
 
-/// A detection associated with a short-lived, camera-session track ID.
+/// An object detection associated with a short-lived camera-session track ID.
 ///
 /// A track ID is not a verified employee identity and must not be persisted
 /// as an employee ID.
@@ -41,14 +43,16 @@ class _Track {
     required this.id,
     required this.box,
     required this.lastSeenMs,
+    required this.label,
   });
 
   final int id;
   NormalizedRect box;
   int lastSeenMs;
+  final String label;
 }
 
-/// Detector-agnostic, single-camera multi-person tracker based on IoU.
+/// Detector-agnostic, single-camera multi-object tracker based on IoU.
 ///
 /// This is a lightweight association baseline adapted from the bounding-box
 /// association approach in stefano-code/MultiPoseEstimation (MIT). It does
@@ -59,6 +63,7 @@ class MultiPersonTracker {
     this.minimumIou = 0.25,
     this.highConfidenceThreshold = 0.5,
     this.lowConfidenceThreshold = 0.1,
+    this.smoothingFactor = 0.72,
     this.maxTrackAge = const Duration(milliseconds: 1200),
   }) {
     if (!minimumIou.isFinite || minimumIou < 0 || minimumIou > 1) {
@@ -72,6 +77,9 @@ class MultiPersonTracker {
         lowConfidenceThreshold < 0 || lowConfidenceThreshold > highConfidenceThreshold) {
       throw ArgumentError.value(lowConfidenceThreshold, 'lowConfidenceThreshold', 'Must be in [0, highConfidenceThreshold].');
     }
+    if (!smoothingFactor.isFinite || smoothingFactor <= 0 || smoothingFactor > 1) {
+      throw ArgumentError.value(smoothingFactor, 'smoothingFactor', 'Must be in (0, 1].');
+    }
     if (maxTrackAge <= Duration.zero) {
       throw ArgumentError.value(maxTrackAge, 'maxTrackAge', 'Must be positive.');
     }
@@ -80,6 +88,7 @@ class MultiPersonTracker {
   final double minimumIou;
   final double highConfidenceThreshold;
   final double lowConfidenceThreshold;
+  final double smoothingFactor;
   final Duration maxTrackAge;
   final Map<int, _Track> _tracks = {};
   int _nextTrackId = 1;
@@ -135,7 +144,8 @@ class MultiPersonTracker {
 
         for (final trackId in unmatchedTrackIds) {
           final score = _intersectionOverUnion(detection.box, _tracks[trackId]!.box);
-          if (score > 0 && score >= minimumIou && score > bestIou) {
+          if (_tracks[trackId]!.label == detection.label &&
+              score > 0 && score >= minimumIou && score > bestIou) {
             bestIou = score;
             bestTrackId = trackId;
           }
@@ -148,6 +158,7 @@ class MultiPersonTracker {
             id: id,
             box: detection.box,
             lastSeenMs: timestampMs,
+            label: detection.label,
           );
           output.add((
             originalIndex,
@@ -156,14 +167,19 @@ class MultiPersonTracker {
         } else {
           unmatchedTrackIds.remove(bestTrackId);
           final track = _tracks[bestTrackId]!;
+          final stableBox = _smoothBox(track.box, detection.box);
           track
-            ..box = detection.box
+            ..box = stableBox
             ..lastSeenMs = timestampMs;
           output.add((
             originalIndex,
             TrackedPerson(
               trackId: bestTrackId,
-              detection: detection,
+              detection: PersonDetection(
+                box: stableBox,
+                confidence: detection.confidence,
+                label: detection.label,
+              ),
               iou: bestIou,
             ),
           ));
@@ -179,6 +195,16 @@ class MultiPersonTracker {
 
     output.sort((a, b) => a.$1.compareTo(b.$1));
     return output.map((entry) => entry.$2).toList(growable: false);
+  }
+
+  NormalizedRect _smoothBox(NormalizedRect previous, NormalizedRect next) {
+    final alpha = smoothingFactor;
+    return NormalizedRect.fromLTRB(
+      previous.left + (next.left - previous.left) * alpha,
+      previous.top + (next.top - previous.top) * alpha,
+      previous.right + (next.right - previous.right) * alpha,
+      previous.bottom + (next.bottom - previous.bottom) * alpha,
+    );
   }
 
   void reset() {

@@ -2,6 +2,7 @@ import 'dart:ui';
 
 import 'package:flutter_litert/flutter_litert.dart' show CoverFitTransform;
 
+import '../../core/geometry/normalized_rect.dart';
 import '../../engines/tracking/multi_person_tracker.dart';
 
 /// Returns the temporary track ID under [position] in the visible preview.
@@ -112,4 +113,61 @@ Offset? mapPreviewTapToNormalizedPoint({
     return null;
   }
   return Offset(normalizedX, normalizedY);
+}
+
+/// Holds the selected track identity separately from its last painted box.
+///
+/// A selected detection track can only be updated by the same track ID. If it
+/// disappears, the last box is retained as a LOST marker; another nearby
+/// detection is never silently adopted as the selected target.
+class SelectedTargetLock {
+  int? _trackId;
+  NormalizedRect? _box;
+  bool _isLost = false;
+
+  int? get trackId => _trackId;
+  NormalizedRect? get box => _box;
+  bool get isLost => _isLost;
+  bool get isLocked => _box != null && !_isLost;
+
+  void select({
+    required int? trackId,
+    required NormalizedRect? box,
+  }) {
+    _trackId = trackId;
+    _box = box;
+    _isLost = box == null;
+  }
+
+  void updateFromTracks(List<TrackedPerson> people) {
+    final selectedId = _trackId;
+    if (selectedId == null) return;
+
+    for (final person in people) {
+      if (person.trackId == selectedId) {
+        _box = person.detection.box;
+        _isLost = false;
+        return;
+      }
+    }
+    _isLost = true;
+  }
+
+  /// Updates a manually selected image region (without a detector track ID).
+  /// Visual fallback is deliberately disabled for identity-based locks.
+  void updateFromVisualTracking(NormalizedRect? box) {
+    if (_trackId != null) return;
+    if (box == null) {
+      _isLost = true;
+      return;
+    }
+    _box = box;
+    _isLost = false;
+  }
+
+  void clear() {
+    _trackId = null;
+    _box = null;
+    _isLost = false;
+  }
 }

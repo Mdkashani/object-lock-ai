@@ -71,6 +71,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   Future<void>? _processingFrame;
   List<TrackedPerson> _trackedPeople = const [];
   final SelectedTargetLock _selectedTargetLock = SelectedTargetLock();
+  String? _selectedTargetName;
   int? get _selectedTrackId => _selectedTargetLock.trackId;
   NormalizedRect? get _selectedTargetBox => _selectedTargetLock.box;
   bool get _targetTrackingLost => _selectedTargetLock.isLost;
@@ -129,6 +130,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     _lastMotionUiUpdateMs = -1;
     _trackedPeople = const [];
     _selectedTargetLock.clear();
+    _selectedTargetName = null;
     _objectTracker.clear();
     _latestCameraFrame = null;
     _detectionImageSize = null;
@@ -595,6 +597,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         trackId: selectedPersonId,
         box: selectedBox,
       );
+      _selectedTargetName = selectedPerson == null
+          ? 'سوژه دستی'
+          : 'سوژه ${selectedPerson.trackId}';
       _detectionMessage = selectedBox == null
           ? 'Could not initialize visual lock. Tap a larger visible area.'
           : selectedPersonId == null
@@ -901,6 +906,43 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     } catch (error) {
       if (mounted) setState(() => _cameraControlMessage = 'Flash unavailable on this camera: $error');
     }
+  }
+
+  Future<void> _renameSelectedTarget() async {
+    if (_selectedTargetBox == null) return;
+    final controller = TextEditingController(text: _selectedTargetName ?? '');
+    final name = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: const Color(0xFF151B35),
+        title: const Text('نام‌گذاری سوژه'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          maxLength: 32,
+          decoration: const InputDecoration(
+            hintText: 'مثلاً: شخص اول، خودرو آبی',
+          ),
+          onSubmitted: (value) => Navigator.pop(dialogContext, value.trim()),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('انصراف'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, controller.text.trim()),
+            child: const Text('ثبت نام'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (!mounted || name == null || name.isEmpty) return;
+    setState(() {
+      _selectedTargetName = name;
+      _detectionMessage = 'سوژه انتخاب‌شده: $name';
+    });
   }
 
   Future<void> _openRecordingGallery() async {
@@ -1267,6 +1309,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                                 selectedTrackId: _selectedTrackId,
                                 selectedTargetBox: _selectedTargetBox,
                                 targetTrackingLost: _targetTrackingLost,
+                                selectedTargetName: _selectedTargetName,
                               ),
                               child: const SizedBox.expand(),
                             ),
@@ -1355,6 +1398,13 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                               maxLines: 1, overflow: TextOverflow.ellipsis,
                               style: const TextStyle(fontSize: 11, color: Colors.white70),
                             )),
+                            if (_selectedTargetBox != null)
+                              IconButton(
+                                tooltip: 'نام‌گذاری سوژه',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: _renameSelectedTarget,
+                                icon: const Icon(Icons.edit, size: 18, color: Color(0xFFE5B982)),
+                              ),
                             if (_isVideoRecording)
                               Text(
                                 _isRecording ? '● REC • MIC' : '● REC • VIDEO',

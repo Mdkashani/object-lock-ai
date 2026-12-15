@@ -250,19 +250,19 @@ void main() {
       );
 
       final first = tracker.update([
-        PersonDetection(box: box(0.1, 0.1, 0.3, 0.5), confidence: 0.95),
+        PersonDetection(box: box(0.1, 0.1, 0.3, 0.5), confidence: 0.99),
         PersonDetection(box: box(0.7, 0.1, 0.9, 0.5), confidence: 0.95),
       ], timestampMs: 1000);
       final second = tracker.update([
-        PersonDetection(box: box(0.2, 0.1, 0.4, 0.5), confidence: 0.95),
+        PersonDetection(box: box(0.2, 0.1, 0.4, 0.5), confidence: 0.99),
         PersonDetection(box: box(0.6, 0.1, 0.8, 0.5), confidence: 0.95),
       ], timestampMs: 1100);
       final crossing = tracker.update([
-        PersonDetection(box: box(0.35, 0.1, 0.55, 0.5), confidence: 0.95),
+        PersonDetection(box: box(0.35, 0.1, 0.55, 0.5), confidence: 0.99),
         PersonDetection(box: box(0.45, 0.1, 0.65, 0.5), confidence: 0.95),
       ], timestampMs: 1200);
       final afterCrossing = tracker.update([
-        PersonDetection(box: box(0.55, 0.1, 0.75, 0.5), confidence: 0.95),
+        PersonDetection(box: box(0.55, 0.1, 0.75, 0.5), confidence: 0.99),
         PersonDetection(box: box(0.25, 0.1, 0.45, 0.5), confidence: 0.95),
       ], timestampMs: 1300);
 

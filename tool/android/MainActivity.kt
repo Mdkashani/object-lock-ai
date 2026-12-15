@@ -16,38 +16,51 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.FileInputStream
 import java.nio.ByteBuffer
+import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
     private val channelName = "object_lock_ai/recording_export"
+    private val mediaExecutor = Executors.newSingleThreadExecutor()
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
-                try {
-                    when (call.method) {
-                        "muxRecording" -> {
-                            val videoPath = call.argument<String>("videoPath")
-                                ?: error("videoPath is required")
-                            val audioPath = call.argument<String>("audioPath")
-                                ?: error("audioPath is required")
-                            val outputPath = call.argument<String>("outputPath")
-                                ?: error("outputPath is required")
-                            val offsetMs = call.argument<Number>("audioStartOffsetMs")?.toLong() ?: 0L
-                            muxRecording(videoPath, audioPath, outputPath, offsetMs)
-                            result.success(outputPath)
+                if (call.method != "muxRecording" && call.method != "exportAudioToMusic") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                // File parsing, muxing, and MediaStore copies can take seconds.
+                // Keep all of that work off Flutter's UI thread.
+                mediaExecutor.execute {
+                    try {
+                        val response = when (call.method) {
+                            "muxRecording" -> {
+                                val videoPath = call.argument<String>("videoPath")
+                                    ?: error("videoPath is required")
+                                val audioPath = call.argument<String>("audioPath")
+                                    ?: error("audioPath is required")
+                                val outputPath = call.argument<String>("outputPath")
+                                    ?: error("outputPath is required")
+                                val offsetMs = call.argument<Number>("audioStartOffsetMs")?.toLong() ?: 0L
+                                muxRecording(videoPath, audioPath, outputPath, offsetMs)
+                                outputPath
+                            }
+                            "exportAudioToMusic" -> {
+                                val sourcePath = call.argument<String>("sourcePath")
+                                    ?: error("sourcePath is required")
+                                val displayName = call.argument<String>("displayName")
+                                    ?: error("displayName is required")
+                                exportAudioToMusic(sourcePath, displayName)
+                            }
+                            else -> error("Unsupported recording export operation.")
                         }
-                        "exportAudioToMusic" -> {
-                            val sourcePath = call.argument<String>("sourcePath")
-                                ?: error("sourcePath is required")
-                            val displayName = call.argument<String>("displayName")
-                                ?: error("displayName is required")
-                            result.success(exportAudioToMusic(sourcePath, displayName))
+                        runOnUiThread { result.success(response) }
+                    } catch (error: Exception) {
+                        runOnUiThread {
+                            result.error("RECORDING_EXPORT_FAILED", error.message, null)
                         }
-                        else -> result.notImplemented()
                     }
-                } catch (error: Exception) {
-                    result.error("RECORDING_EXPORT_FAILED", error.message, null)
                 }
             }
     }
@@ -96,11 +109,16 @@ class MainActivity : FlutterActivity() {
             val audioOutputTrack = muxer.addTrack(audioFormat)
             val metadataRetriever = MediaMetadataRetriever()
             try {
-                metadataRetriever.setDataSource(videoFile.absolutePath)
-                val rotation = metadataRetriever
-                    .extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
-                    ?.toIntOrNull()
-                if (rotation != null) muxer.setOrientationHint(rotation)
+                try {
+                    metadataRetriever.setDataSource(videoFile.absolutePath)
+                    val rotation = metadataRetriever
+                        .extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
+                        ?.toIntOrNull()
+                    if (rotation != null) muxer.setOrientationHint(rotation)
+                } catch (_: Exception) {
+                    // The video extractor remains authoritative; missing optional
+                    // rotation metadata must not prevent a valid audio/video mux.
+                }
             } finally {
                 metadataRetriever.release()
             }

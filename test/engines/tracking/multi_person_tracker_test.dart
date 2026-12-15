@@ -220,5 +220,27 @@ void main() {
         throwsArgumentError,
       );
     });
+
+    test('keeps the same ID through fast consistent movement using motion prediction', () {
+      final tracker = MultiPersonTracker(
+        minimumIou: 0.25,
+        smoothingFactor: 1,
+      );
+      final first = tracker.update([
+        PersonDetection(box: box(0.1, 0.1, 0.3, 0.5), confidence: 0.95),
+      ], timestampMs: 1000);
+      final second = tracker.update([
+        PersonDetection(box: box(0.2, 0.1, 0.4, 0.5), confidence: 0.95),
+      ], timestampMs: 1100);
+      final third = tracker.update([
+        PersonDetection(box: box(0.35, 0.1, 0.55, 0.5), confidence: 0.95),
+      ], timestampMs: 1200);
+
+      expect(first.single.trackId, 1);
+      expect(second.single.trackId, 1);
+      expect(third.single.trackId, 1);
+      expect(third.single.detection.box.left, closeTo(0.35, 0.0001));
+    });
+
   });
 }

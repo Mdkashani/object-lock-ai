@@ -316,7 +316,6 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       return;
     }
 
-    _latestCameraFrame = image;
     if (fromVideoRecording) {
       _videoFramesReceived++;
       if (mounted && (_videoFramesReceived == 1 || _videoFramesReceived % 10 == 0)) {
@@ -420,6 +419,8 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         detections,
         timestampMs: _frameClock.elapsedMilliseconds,
       );
+      // Keep tap hit-testing and detection boxes tied to the same analyzed frame.
+      _latestCameraFrame = image;
       if (fromVideoRecording) _videoFramesProcessed++;
 
       // A detector-backed selection follows only its original track ID.

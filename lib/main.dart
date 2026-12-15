@@ -13,6 +13,7 @@ import 'package:record/record.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'engines/detection/efficientdet_person_detector.dart';
+import 'engines/detection/face_landmark_detector.dart';
 import 'core/geometry/normalized_rect.dart';
 import 'engines/motion/motion_analyzer.dart';
 import 'engines/tracking/multi_person_tracker.dart';
@@ -59,6 +60,10 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   final AudioRecorder _recorder = AudioRecorder();
   final CameraOperationQueue _cameraOperations = CameraOperationQueue();
   final EfficientDetPersonDetector _personDetector = EfficientDetPersonDetector();
+  final FaceLandmarkDetector _faceLandmarkDetector = FaceLandmarkDetector();
+  final FrameProcessingGate _faceFrameGate = FrameProcessingGate(
+    minimumInterval: const Duration(milliseconds: 400),
+  );
   final MultiPersonTracker _personTracker = MultiPersonTracker();
   final TemplateObjectTracker _objectTracker = TemplateObjectTracker();
   final FrameProcessingGate _frameGate = FrameProcessingGate();
@@ -69,6 +74,8 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   final Stopwatch _frameClock = Stopwatch()..start();
 
   Future<void>? _processingFrame;
+  Future<void>? _faceProcessing;
+  List<FaceLandmarkObservation> _faceLandmarks = const [];
   List<TrackedPerson> _trackedPeople = const [];
   final SelectedTargetLock _selectedTargetLock = SelectedTargetLock();
   String? _selectedTargetName;
@@ -79,6 +86,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   Size? _detectionImageSize;
   String? _detectionMessage = 'Preparing on-device object detector…';
   String _motionMessage = 'Motion analysis is initializing.';
+  String _faceLandmarkMessage = 'Face landmark detection is initializing.';
   int _detectionGeneration = 0;
   int _lastMotionUiUpdateMs = -1;
 
@@ -130,6 +138,8 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     _lastMotionUiUpdateMs = -1;
     _trackedPeople = const [];
     _selectedTargetLock.clear();
+    _faceFrameGate.reset();
+    _faceLandmarks = const [];
     _selectedTargetName = null;
     _objectTracker.clear();
     _latestCameraFrame = null;
@@ -326,6 +336,16 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     }
 
     final nowMs = _frameClock.elapsedMilliseconds;
+    if (_faceFrameGate.tryStart(nowMs)) {
+      final faceProcessing = _processFaceFrame(image, controller, generation);
+      _faceProcessing = faceProcessing;
+      unawaited(faceProcessing.whenComplete(() {
+        _faceFrameGate.complete();
+        if (identical(_faceProcessing, faceProcessing)) {
+          _faceProcessing = null;
+        }
+      }));
+    }
     if (_motionFrameGate.tryStart(nowMs)) {
       try {
         final lumaPlane = image.planes.first;
@@ -391,6 +411,44 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     if (pending != null) await pending;
     _processingFrame = null;
     _frameGate.reset();
+    final pendingFaces = _faceProcessing;
+    if (pendingFaces != null) await pendingFaces;
+    _faceProcessing = null;
+    _faceFrameGate.reset();
+  }
+
+  Future<void> _processFaceFrame(
+    CameraImage image,
+    CameraController controller,
+    int generation,
+  ) async {
+    try {
+      final faces = await _faceLandmarkDetector.detect(
+        image,
+        rotation: _frameRotation(image, controller),
+      );
+      if (!mounted ||
+          generation != _detectionGeneration ||
+          !identical(controller, _cameraController)) {
+        return;
+      }
+      final pointCount = faces.fold<int>(
+        0,
+        (total, face) => total + face.points.length,
+      );
+      setState(() {
+        _faceLandmarks = faces;
+        _faceLandmarkMessage = faces.isEmpty
+            ? 'No facial landmarks in the current frame.'
+            : '${faces.length} face(s) • $pointCount landmark points';
+      });
+    } catch (error) {
+      if (mounted &&
+          generation == _detectionGeneration &&
+          identical(controller, _cameraController)) {
+        setState(() => _faceLandmarkMessage = 'Face landmarks unavailable: $error');
+      }
+    }
   }
 
   Future<void> _processPersonFrame(
@@ -1137,6 +1195,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     }
     await controller?.dispose();
     await _personDetector.dispose();
+    await _faceLandmarkDetector.close();
   }
 
   @override
@@ -1310,6 +1369,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                                 selectedTargetBox: _selectedTargetBox,
                                 targetTrackingLost: _targetTrackingLost,
                                 selectedTargetName: _selectedTargetName,
+                                faceLandmarks: _faceLandmarks,
                               ),
                               child: const SizedBox.expand(),
                             ),
@@ -1417,6 +1477,18 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                               alignment: Alignment.centerLeft,
                               child: Text(
                                 _motionMessage,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 10, color: Colors.white54),
+                              ),
+                            ),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.only(top: 1, bottom: 6),
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                _faceLandmarkMessage,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(fontSize: 10, color: Colors.white54),

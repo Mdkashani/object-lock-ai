@@ -77,4 +77,51 @@ void main() {
       expect(result, isNull);
     });
   });
+
+  group('mapPreviewTapToNormalizedPoint', () {
+    test('inverts the center-crop transform for a full-bleed preview', () {
+      final point = mapPreviewTapToNormalizedPoint(
+        position: const Offset(100, 10),
+        imageSize: const Size(100, 100),
+        viewSize: const Size(200, 100),
+      );
+
+      expect(point, isNotNull);
+      expect(point!.dx, closeTo(0.5, 0.0001));
+      expect(point.dy, closeTo(0.3, 0.0001));
+    });
+
+    test('maps front-camera taps through the horizontal mirror', () {
+      final point = mapPreviewTapToNormalizedPoint(
+        position: const Offset(25, 50),
+        imageSize: const Size(100, 100),
+        viewSize: const Size(100, 100),
+        mirror: true,
+      );
+
+      expect(point, isNotNull);
+      expect(point!.dx, closeTo(0.75, 0.0001));
+      expect(point.dy, closeTo(0.5, 0.0001));
+    });
+
+    test('rejects invalid dimensions and non-finite tap positions', () {
+      expect(
+        mapPreviewTapToNormalizedPoint(
+          position: const Offset(double.nan, 10),
+          imageSize: const Size(100, 100),
+          viewSize: const Size(100, 100),
+        ),
+        isNull,
+      );
+      expect(
+        mapPreviewTapToNormalizedPoint(
+          position: const Offset(10, 10),
+          imageSize: const Size(0, 100),
+          viewSize: const Size(100, 100),
+        ),
+        isNull,
+      );
+    });
+  });
+
 }

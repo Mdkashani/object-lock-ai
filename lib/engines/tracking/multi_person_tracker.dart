@@ -42,14 +42,30 @@ class _Track {
   _Track({
     required this.id,
     required this.box,
+    required this.lastDetectionBox,
     required this.lastSeenMs,
     required this.label,
   });
 
   final int id;
   NormalizedRect box;
+  NormalizedRect lastDetectionBox;
   int lastSeenMs;
   final String label;
+  double velocityX = 0;
+  double velocityY = 0;
+
+  NormalizedRect predictBox(int timestampMs) {
+    final elapsed = (timestampMs - lastSeenMs).clamp(0, 1000);
+    final dx = velocityX * elapsed;
+    final dy = velocityY * elapsed;
+    return NormalizedRect.fromLTRB(
+      lastDetectionBox.left + dx,
+      lastDetectionBox.top + dy,
+      lastDetectionBox.right + dx,
+      lastDetectionBox.bottom + dy,
+    );
+  }
 }
 
 /// Detector-agnostic, single-camera multi-object tracker based on IoU.
@@ -143,8 +159,10 @@ class MultiPersonTracker {
         var bestIou = -1.0;
 
         for (final trackId in unmatchedTrackIds) {
-          final score = _intersectionOverUnion(detection.box, _tracks[trackId]!.box);
-          if (_tracks[trackId]!.label == detection.label &&
+          final track = _tracks[trackId]!;
+          final predictedBox = track.predictBox(timestampMs);
+          final score = _intersectionOverUnion(detection.box, predictedBox);
+          if (track.label == detection.label &&
               score > 0 && score >= minimumIou && score > bestIou) {
             bestIou = score;
             bestTrackId = trackId;
@@ -157,6 +175,7 @@ class MultiPersonTracker {
           _tracks[id] = _Track(
             id: id,
             box: detection.box,
+            lastDetectionBox: detection.box,
             lastSeenMs: timestampMs,
             label: detection.label,
           );
@@ -167,9 +186,22 @@ class MultiPersonTracker {
         } else {
           unmatchedTrackIds.remove(bestTrackId);
           final track = _tracks[bestTrackId]!;
+          final elapsedMs = timestampMs - track.lastSeenMs;
+          if (elapsedMs > 0) {
+            final observedVelocityX =
+                (detection.box.centerX - track.lastDetectionBox.centerX) /
+                    elapsedMs;
+            final observedVelocityY =
+                (detection.box.centerY - track.lastDetectionBox.centerY) /
+                    elapsedMs;
+            track
+              ..velocityX = track.velocityX * 0.25 + observedVelocityX * 0.75
+              ..velocityY = track.velocityY * 0.25 + observedVelocityY * 0.75;
+          }
           final stableBox = _smoothBox(track.box, detection.box);
           track
             ..box = stableBox
+            ..lastDetectionBox = detection.box
             ..lastSeenMs = timestampMs;
           output.add((
             originalIndex,

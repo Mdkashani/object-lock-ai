@@ -78,8 +78,8 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   List<FaceLandmarkObservation> _faceLandmarks = const [];
   List<TrackedPerson> _trackedPeople = const [];
   final SelectedTargetLock _selectedTargetLock = SelectedTargetLock();
+  final MultiTargetSelection _multiTargetSelection = MultiTargetSelection();
   String? _selectedTargetName;
-  int? get _selectedTrackId => _selectedTargetLock.trackId;
   NormalizedRect? get _selectedTargetBox => _selectedTargetLock.box;
   bool get _targetTrackingLost => _selectedTargetLock.isLost;
   CameraImage? _latestCameraFrame;
@@ -138,6 +138,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     _lastMotionUiUpdateMs = -1;
     _trackedPeople = const [];
     _selectedTargetLock.clear();
+    _multiTargetSelection.clear();
     _faceFrameGate.reset();
     _faceLandmarks = const [];
     _selectedTargetName = null;
@@ -483,11 +484,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       _latestCameraFrame = image;
       if (fromVideoRecording) _videoFramesProcessed++;
 
-      // A detector-backed selection follows only its original track ID.
-      // It must never adopt a nearby person's box when that track is absent.
-      if (_selectedTrackId != null) {
-        _selectedTargetLock.updateFromTracks(tracked);
-      } else if (_selectedTargetBox != null && image.planes.isNotEmpty) {
+      // Every selected detector subject follows its own track ID independently.
+      _multiTargetSelection.updateFromTracks(tracked);
+      if (_selectedTargetBox != null && image.planes.isNotEmpty) {
         // Manually tapped regions have no detector ID, so use the local
         // appearance tracker as their only tracking source.
         final plane = image.planes.first;
@@ -601,6 +600,21 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       }
     }
 
+    // Detector-backed subjects are multi-select: tapping an already selected
+    // subject toggles it off without disturbing the other selected tracks.
+    if (selectedPerson != null) {
+      final selected = _multiTargetSelection.toggle(selectedPerson);
+      _selectedTargetLock.clear();
+      _selectedTargetName = null;
+      _objectTracker.clear();
+      setState(() {
+        _detectionMessage = selected
+            ? '${_multiTargetSelection.count} سوژه انتخاب شده است.'
+            : 'انتخاب سوژه لغو شد • ${_multiTargetSelection.count} سوژه باقی مانده است.';
+      });
+      return;
+    }
+
     // Use the same inverse cover-fit transform as the preview overlay.
     // Invalid taps are ignored rather than clamped onto an image edge.
     final normalizedTap = mapPreviewTapToNormalizedPoint(
@@ -652,7 +666,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     final selectedBox = selectedPerson?.detection.box ?? visualBox;
     setState(() {
       _selectedTargetLock.select(
-        trackId: selectedPersonId,
+        trackId: null,
         box: selectedBox,
       );
       _selectedTargetName = selectedPerson == null
@@ -1365,7 +1379,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                                 people: _trackedPeople,
                                 imageSize: _detectionImageSize!,
                                 mirror: _cameras.isNotEmpty && _cameras[_activeCameraIndex].lensDirection == CameraLensDirection.front,
-                                selectedTrackId: _selectedTrackId,
+                                selectedTrackIds: _multiTargetSelection.selectedTrackIds,
+                                selectedTrackBoxes: _multiTargetSelection.boxes,
+                                lostTrackIds: _multiTargetSelection.lostTrackIds,
                                 selectedTargetBox: _selectedTargetBox,
                                 targetTrackingLost: _targetTrackingLost,
                                 selectedTargetName: _selectedTargetName,
@@ -1471,6 +1487,36 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                                 style: const TextStyle(color: Colors.redAccent, fontWeight: FontWeight.w800),
                               ),
                           ]),
+                          if (_multiTargetSelection.count > 0)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 5, bottom: 3),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      '${_multiTargetSelection.count} سوژه انتخاب شده',
+                                      style: const TextStyle(
+                                        color: Color(0xFFE5B982),
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                  TextButton.icon(
+                                    onPressed: () => setState(() {
+                                      _multiTargetSelection.clear();
+                                      _detectionMessage = 'انتخاب همه سوژه‌ها پاک شد.';
+                                    }),
+                                    icon: const Icon(Icons.close, size: 16),
+                                    label: const Text('پاک‌کردن انتخاب‌ها'),
+                                    style: TextButton.styleFrom(
+                                      foregroundColor: Colors.white70,
+                                      visualDensity: VisualDensity.compact,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                           Padding(
                             padding: const EdgeInsets.only(top: 3, bottom: 8),
                             child: Align(

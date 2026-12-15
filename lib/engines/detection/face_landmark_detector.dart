@@ -86,10 +86,10 @@ class FaceLandmarkDetector {
     return faces.map((face) {
       final bounds = face.boundingBox;
       final normalizedBounds = Rect.fromLTRB(
-        (bounds.left / outputWidth).clamp(0.0, 1.0),
-        (bounds.top / outputHeight).clamp(0.0, 1.0),
-        (bounds.right / outputWidth).clamp(0.0, 1.0),
-        (bounds.bottom / outputHeight).clamp(0.0, 1.0),
+        (bounds.left / outputWidth).clamp(0.0, 1.0).toDouble(),
+        (bounds.top / outputHeight).clamp(0.0, 1.0).toDouble(),
+        (bounds.right / outputWidth).clamp(0.0, 1.0).toDouble(),
+        (bounds.bottom / outputHeight).clamp(0.0, 1.0).toDouble(),
       );
       const landmarkNames = <FaceLandmarkType, String>{
         FaceLandmarkType.leftEye: 'left eye',
@@ -107,8 +107,8 @@ class FaceLandmarkDetector {
         points.add(FaceLandmarkPoint(
           name: entry.value,
           position: Offset(
-            (point.x / outputWidth).clamp(0.0, 1.0),
-            (point.y / outputHeight).clamp(0.0, 1.0),
+            (point.x / outputWidth).clamp(0.0, 1.0).toDouble(),
+            (point.y / outputHeight).clamp(0.0, 1.0).toDouble(),
           ),
         ));
       }

@@ -6,10 +6,11 @@ Android-first, offline-first camera analysis application. The current developmen
 
 - Flutter Android application with live camera preview, back-camera preference, and front/back switching when available.
 - On-device EfficientDet-Lite0 object detection across the 80 COCO classes from the live YUV420 camera stream.
+- Throttled on-device ML Kit face landmark detection for eye, nose, and mouth points. Face tracking IDs are temporary session IDs, not identity recognition.
 - Detector runs through the object_detection package's background isolate; camera-frame conversion, orientation compensation, and downscaling are performed off the UI thread.
 - Live bounding-box overlay uses the detector's post-rotation coordinate space and cover-fit mapping, including front-camera mirroring.
 - Tap-to-select detected objects using the same cover-fit and front-camera mirror transform as the overlay; when a tap misses a model detection, a detector-independent visual ROI tracker locks the tapped image region.
-- Video recordings are copied to app-private storage and exported to the Android Gallery in the `Object Lock AI` album. The UI reports gallery-export failures separately from local-save success.
+- Original video and separate microphone audio are retained in a private in-app recording archive. A dedicated gallery screen previews each source and lets the user choose video, audio, or both for export.
 - During video recording, the app displays received, analyzed, and failed frame counts to diagnose device-specific `onAvailable` callback behavior.
 - Frame processing is bounded to one in-flight frame with a minimum 150 ms interval.
 - Project-owned multi-object tracker with category-aware association, high-confidence matching first, low-confidence recovery second, duplicate-box suppression, and temporal box smoothing.
@@ -41,7 +42,7 @@ This is not a full ByteTrack implementation. It does not include Kalman filterin
 
 ## Not implemented yet
 
-- Face recognition or identity verification.
+- Face recognition or identity verification (facial landmarks are geometric points only and are not identity matching).
 - Cross-camera re-identification.
 - Employee identity/name mapping (must be manager-confirmed; a Track ID is not an employee identity).
 - Verified entry/exit zone events and attendance reporting.
@@ -69,7 +70,7 @@ See docs/THIRD_PARTY_INTEGRATION.md for repository review, licensing decisions, 
 - The active state is visibly indicated and can be stopped explicitly.
 - During recording, camera frames are delivered through the official `startVideoRecording(onAvailable:)` callback for motion and person analysis; the separate `startImageStream` is not started concurrently.
 - Motion percentages and broad-scene-change indicators describe visual changes only; they do not prove that a person is working.
-- Silent MP4 and separate M4A files remain in the app's private recordings directory; the MP4 is also exported to the public Gallery album `Object Lock AI`. The share sheet can send either file independently or both together. No media is uploaded by the app.
+- Silent MP4 and separate M4A originals remain in the app's private recordings archive. Export is user-controlled: video-only creates a silent MP4 in Gallery, audio-only copies the M4A into Music/Object Lock AI, and selecting both muxes the two tracks into a playable MP4 in Gallery. Original source tracks are not deleted. No media is uploaded by the app.
 - Automatic separate microphone recording is ON by default and can be disabled in camera settings. The app requests microphone permission before recording; denial or recorder failure does not block silent video. Video and M4A audio share a recording ID, and a JSON sidecar stores their start/stop timestamps and measured start offset. The share sheet supports video-only, audio-only, or both files.
 - Workplace deployment must use clear notice, documented authorization, access controls, retention limits, and applicable law.
 - Automated performance indicators must not independently trigger wage deductions or employment decisions; manager review and an opportunity to correct inaccurate records are required.

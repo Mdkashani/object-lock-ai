@@ -1,0 +1,193 @@
+package com.example.object_lock_ai
+
+import android.content.ContentValues
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMuxer
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import java.io.File
+import java.io.FileInputStream
+import java.nio.ByteBuffer
+
+class MainActivity : FlutterActivity() {
+    private val channelName = "object_lock_ai/recording_export"
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
+            .setMethodCallHandler { call, result ->
+                try {
+                    when (call.method) {
+                        "muxRecording" -> {
+                            val videoPath = call.argument<String>("videoPath")
+                                ?: error("videoPath is required")
+                            val audioPath = call.argument<String>("audioPath")
+                                ?: error("audioPath is required")
+                            val outputPath = call.argument<String>("outputPath")
+                                ?: error("outputPath is required")
+                            val offsetMs = call.argument<Number>("audioStartOffsetMs")?.toLong() ?: 0L
+                            muxRecording(videoPath, audioPath, outputPath, offsetMs)
+                            result.success(outputPath)
+                        }
+                        "exportAudioToMusic" -> {
+                            val sourcePath = call.argument<String>("sourcePath")
+                                ?: error("sourcePath is required")
+                            val displayName = call.argument<String>("displayName")
+                                ?: error("displayName is required")
+                            result.success(exportAudioToMusic(sourcePath, displayName))
+                        }
+                        else -> result.notImplemented()
+                    }
+                } catch (error: Exception) {
+                    result.error("RECORDING_EXPORT_FAILED", error.message, null)
+                }
+            }
+    }
+
+    private data class MuxTrack(
+        val extractor: MediaExtractor,
+        val outputTrack: Int,
+        val offsetUs: Long,
+        val buffer: ByteBuffer,
+        val info: MediaCodec.BufferInfo = MediaCodec.BufferInfo()
+    )
+
+    private fun muxRecording(
+        videoPath: String,
+        audioPath: String,
+        outputPath: String,
+        audioStartOffsetMs: Long
+    ) {
+        require(Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR2) {
+            "MP4 media muxing requires Android 4.3 or later."
+        }
+        val videoFile = File(videoPath)
+        val audioFile = File(audioPath)
+        require(videoFile.isFile && videoFile.length() > 0) { "Video source is missing or empty." }
+        require(audioFile.isFile && audioFile.length() > 0) { "Audio source is missing or empty." }
+
+        val output = File(outputPath)
+        output.parentFile?.mkdirs()
+        if (output.exists()) output.delete()
+
+        val videoExtractor = MediaExtractor()
+        val audioExtractor = MediaExtractor()
+        var muxer: MediaMuxer? = null
+        var muxerStarted = false
+        try {
+            videoExtractor.setDataSource(videoFile.absolutePath)
+            audioExtractor.setDataSource(audioFile.absolutePath)
+
+            val videoInputTrack = findTrack(videoExtractor, "video/")
+            val audioInputTrack = findTrack(audioExtractor, "audio/")
+            val videoFormat = videoExtractor.getTrackFormat(videoInputTrack)
+            val audioFormat = audioExtractor.getTrackFormat(audioInputTrack)
+
+            muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            val videoOutputTrack = muxer.addTrack(videoFormat)
+            val audioOutputTrack = muxer.addTrack(audioFormat)
+            muxer.start()
+            muxerStarted = true
+
+            videoExtractor.selectTrack(videoInputTrack)
+            audioExtractor.selectTrack(audioInputTrack)
+            val videoBuffer = ByteBuffer.allocate(sampleBufferSize(videoFormat))
+            val audioBuffer = ByteBuffer.allocate(sampleBufferSize(audioFormat))
+            val tracks = listOf(
+                MuxTrack(videoExtractor, videoOutputTrack, 0L, videoBuffer),
+                MuxTrack(audioExtractor, audioOutputTrack, audioStartOffsetMs.coerceAtLeast(0L) * 1000L, audioBuffer)
+            )
+
+            // Write the next sample from whichever source has the earlier adjusted
+            // presentation timestamp. This keeps the MP4 tracks interleaved and
+            // preserves the measured microphone start delay.
+            while (true) {
+                var next: MuxTrack? = null
+                var nextTime = Long.MAX_VALUE
+                for (track in tracks) {
+                    val sampleTime = track.extractor.sampleTime
+                    if (sampleTime >= 0L) {
+                        val adjustedTime = sampleTime + track.offsetUs
+                        if (adjustedTime < nextTime) {
+                            next = track
+                            nextTime = adjustedTime
+                        }
+                    }
+                }
+                val track = next ?: break
+                val size = track.extractor.readSampleData(track.buffer, 0)
+                if (size < 0) break
+                track.info.set(0, size, nextTime, track.extractor.sampleFlags)
+                muxer.writeSampleData(track.outputTrack, track.buffer, track.info)
+                track.extractor.advance()
+            }
+            muxer.stop()
+            muxerStarted = false
+            require(output.isFile && output.length() > 0L) { "Muxed MP4 output is empty." }
+        } catch (error: Exception) {
+            output.delete()
+            throw error
+        } finally {
+            if (muxerStarted) {
+                try { muxer?.stop() } catch (_: Exception) { }
+            }
+            try { muxer?.release() } catch (_: Exception) { }
+            videoExtractor.release()
+            audioExtractor.release()
+        }
+    }
+
+    private fun findTrack(extractor: MediaExtractor, prefix: String): Int {
+        for (index in 0 until extractor.trackCount) {
+            val mime = extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME) ?: continue
+            if (mime.startsWith(prefix)) return index
+        }
+        error("The recording does not contain a $prefix track.")
+    }
+
+    private fun sampleBufferSize(format: MediaFormat): Int {
+        val requested = if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+            format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE)
+        } else {
+            1024 * 1024
+        }
+        return requested.coerceIn(256 * 1024, 8 * 1024 * 1024)
+    }
+
+    private fun exportAudioToMusic(sourcePath: String, displayName: String): String {
+        require(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            "Exporting audio to the public Music library requires Android 10 or later."
+        }
+        val source = File(sourcePath)
+        require(source.isFile && source.length() > 0L) { "Audio source is missing or empty." }
+
+        val values = ContentValues().apply {
+            put(MediaStore.Audio.Media.DISPLAY_NAME, displayName)
+            put(MediaStore.Audio.Media.MIME_TYPE, "audio/mp4")
+            put(MediaStore.Audio.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MUSIC}/Object Lock AI")
+            put(MediaStore.Audio.Media.IS_PENDING, 1)
+        }
+        val uri: Uri = contentResolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
+            ?: error("Android could not create a Music library entry.")
+        try {
+            contentResolver.openOutputStream(uri, "w")?.use { output ->
+                FileInputStream(source).use { input -> input.copyTo(output) }
+            } ?: error("Android could not open the Music library output.")
+            val published = ContentValues().apply {
+                put(MediaStore.Audio.Media.IS_PENDING, 0)
+            }
+            contentResolver.update(uri, published, null, null)
+            return uri.toString()
+        } catch (error: Exception) {
+            contentResolver.delete(uri, null, null)
+            throw error
+        }
+    }
+}

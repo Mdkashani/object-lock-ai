@@ -655,6 +655,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       _lastMotionUiUpdateMs = -1;
       final generation = ++_detectionGeneration;
       _frameGate.reset();
+      final videoStartRequestedAt = DateTime.now();
       await controller.startVideoRecording(
         onAvailable: (image) {
           _handleCameraFrame(
@@ -665,18 +666,31 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
           );
         },
       );
-      final videoStartedAt = DateTime.now();
+      final videoStartCompletedAt = DateTime.now();
+      final videoStartedAt = videoStartRequestedAt.add(
+        Duration(
+          milliseconds:
+              videoStartCompletedAt.difference(videoStartRequestedAt).inMilliseconds ~/ 2,
+        ),
+      );
 
       DateTime? audioStartedAt;
       if (_automaticAudioRecording && microphonePermissionGranted) {
         try {
           await Directory('${recordingsDirectory.path}/audio').create(recursive: true);
+          final audioStartRequestedAt = DateTime.now();
           await _recorder.start(
             const RecordConfig(encoder: AudioEncoder.aacLc),
             path: session.audioPath,
           );
+          final audioStartCompletedAt = DateTime.now();
           audioStarted = true;
-          audioStartedAt = DateTime.now();
+          audioStartedAt = audioStartRequestedAt.add(
+            Duration(
+              milliseconds:
+                  audioStartCompletedAt.difference(audioStartRequestedAt).inMilliseconds ~/ 2,
+            ),
+          );
         } catch (error) {
           microphoneWarning = 'Video is recording, but microphone capture failed: $error';
           try {

@@ -13,6 +13,7 @@ class PersonOverlayPainter extends CustomPainter {
     this.selectedTrackId,
     this.selectedTargetBox,
     this.targetTrackingLost = false,
+    this.selectedTargetName,
   });
 
   final List<TrackedPerson> people;
@@ -21,6 +22,7 @@ class PersonOverlayPainter extends CustomPainter {
   final int? selectedTrackId;
   final NormalizedRect? selectedTargetBox;
   final bool targetTrackingLost;
+  final String? selectedTargetName;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -145,5 +147,6 @@ class PersonOverlayPainter extends CustomPainter {
       oldDelegate.mirror != mirror ||
       oldDelegate.selectedTrackId != selectedTrackId ||
       oldDelegate.selectedTargetBox != selectedTargetBox ||
-      oldDelegate.targetTrackingLost != targetTrackingLost;
+      oldDelegate.targetTrackingLost != targetTrackingLost ||
+      oldDelegate.selectedTargetName != selectedTargetName;
 }

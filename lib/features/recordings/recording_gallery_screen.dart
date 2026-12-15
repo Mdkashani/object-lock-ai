@@ -168,7 +168,7 @@ class _RecordingGalleryScreenState extends State<RecordingGalleryScreen> {
       } else if (kind == RecordingExportKind.muxedVideo) {
         final exportDirectory = Directory('${widget.rootPath}/exports');
         await exportDirectory.create(recursive: true);
-        final outputPath = p.join(exportDirectory.path, '${entry.id}-with-audio.mp4');
+        final outputPath = '${exportDirectory.path}${Platform.pathSeparator}${entry.id}-with-audio.mp4';
         final muxedPath = await widget.exportService.muxRecording(
           videoPath: entry.videoPath,
           audioPath: entry.audioPath,

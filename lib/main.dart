@@ -70,9 +70,10 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
 
   Future<void>? _processingFrame;
   List<TrackedPerson> _trackedPeople = const [];
-  int? _selectedTrackId;
-  NormalizedRect? _selectedTargetBox;
-  bool _targetTrackingLost = false;
+  final SelectedTargetLock _selectedTargetLock = SelectedTargetLock();
+  int? get _selectedTrackId => _selectedTargetLock.trackId;
+  NormalizedRect? get _selectedTargetBox => _selectedTargetLock.box;
+  bool get _targetTrackingLost => _selectedTargetLock.isLost;
   CameraImage? _latestCameraFrame;
   Size? _detectionImageSize;
   String? _detectionMessage = 'Preparing on-device object detector…';
@@ -127,9 +128,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     _motionFrameGate.reset();
     _lastMotionUiUpdateMs = -1;
     _trackedPeople = const [];
-    _selectedTrackId = null;
-    _selectedTargetBox = null;
-    _targetTrackingLost = false;
+    _selectedTargetLock.clear();
     _objectTracker.clear();
     _latestCameraFrame = null;
     _detectionImageSize = null;
@@ -401,26 +400,6 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   }) async {
     try {
       final rotation = _frameRotation(image, controller);
-      if (_selectedTargetBox != null && image.planes.isNotEmpty) {
-        final plane = image.planes.first;
-        final trackedRawTarget = _objectTracker.update(
-          luma: plane.bytes,
-          width: image.width,
-          height: image.height,
-          rowStride: plane.bytesPerRow,
-          pixelStride: plane.bytesPerPixel ?? 1,
-        );
-        if (mounted && generation == _detectionGeneration) {
-          setState(() {
-            if (trackedRawTarget == null) {
-              _targetTrackingLost = true;
-            } else {
-              _selectedTargetBox = _rawToDisplayRect(trackedRawTarget, rotation);
-              _targetTrackingLost = false;
-            }
-          });
-        }
-      }
       final imageSize = detectionSize(
         width: image.width,
         height: image.height,
@@ -436,11 +415,35 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
           !identical(controller, _cameraController)) {
         return;
       }
+
       final tracked = _personTracker.update(
         detections,
         timestampMs: _frameClock.elapsedMilliseconds,
       );
       if (fromVideoRecording) _videoFramesProcessed++;
+
+      // A detector-backed selection follows only its original track ID.
+      // It must never adopt a nearby person's box when that track is absent.
+      if (_selectedTrackId != null) {
+        _selectedTargetLock.updateFromTracks(tracked);
+      } else if (_selectedTargetBox != null && image.planes.isNotEmpty) {
+        // Manually tapped regions have no detector ID, so use the local
+        // appearance tracker as their only tracking source.
+        final plane = image.planes.first;
+        final trackedRawTarget = _objectTracker.update(
+          luma: plane.bytes,
+          width: image.width,
+          height: image.height,
+          rowStride: plane.bytesPerRow,
+          pixelStride: plane.bytesPerPixel ?? 1,
+        );
+        _selectedTargetLock.updateFromVisualTracking(
+          trackedRawTarget == null
+              ? null
+              : _rawToDisplayRect(trackedRawTarget, rotation),
+        );
+      }
+
       setState(() {
         _trackedPeople = tracked;
         _detectionImageSize = imageSize;
@@ -537,19 +540,17 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       }
     }
 
-    // Invert the same center-crop transform used by CameraPreview and the
-    // overlay, then create a small ROI when the tap is not on a detected person.
-    final scale = (viewSize.width / imageSize.width) >
-            (viewSize.height / imageSize.height)
-        ? viewSize.width / imageSize.width
-        : viewSize.height / imageSize.height;
-    final offsetX = (viewSize.width - imageSize.width * scale) / 2;
-    final offsetY = (viewSize.height - imageSize.height * scale) / 2;
-    var imageX = (position.dx - offsetX) / scale;
-    final imageY = (position.dy - offsetY) / scale;
-    if (isFrontCamera) imageX = imageSize.width - imageX;
-    final normalizedX = (imageX / imageSize.width).clamp(0.0, 1.0).toDouble();
-    final normalizedY = (imageY / imageSize.height).clamp(0.0, 1.0).toDouble();
+    // Use the same inverse cover-fit transform as the preview overlay.
+    // Invalid taps are ignored rather than clamped onto an image edge.
+    final normalizedTap = mapPreviewTapToNormalizedPoint(
+      position: position,
+      imageSize: imageSize,
+      viewSize: viewSize,
+      mirror: isFrontCamera,
+    );
+    if (normalizedTap == null) return;
+    final normalizedX = normalizedTap.dx;
+    final normalizedY = normalizedTap.dy;
 
     final selectedLabel = selectedPerson?.detection.label.toLowerCase();
     // Vehicle detections cover the whole vehicle. Use the actual tapped
@@ -584,17 +585,20 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       pixelStride: plane.bytesPerPixel ?? 1,
       target: rawTarget,
     );
+    final visualBox = locked == null
+        ? null
+        : _rawToDisplayRect(locked, _frameRotation(frame, controller));
+    final selectedBox = selectedPerson?.detection.box ?? visualBox;
     setState(() {
-      _selectedTrackId = selectedPersonId;
-      _selectedTargetBox = locked == null
-          ? null
-          : _rawToDisplayRect(locked, _frameRotation(frame, controller));
-      _targetTrackingLost = locked == null;
-      _detectionMessage = locked == null
+      _selectedTargetLock.select(
+        trackId: selectedPersonId,
+        box: selectedBox,
+      );
+      _detectionMessage = selectedBox == null
           ? 'Could not initialize visual lock. Tap a larger visible area.'
           : selectedPersonId == null
               ? 'Visual target locked. Tracking the tapped image region.'
-              : 'Detected object and visual target locked • ID $selectedPersonId.';
+              : 'Detected object locked • ID $selectedPersonId.';
     });
   }
 

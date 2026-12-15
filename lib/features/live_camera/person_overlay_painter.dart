@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_litert/flutter_litert.dart';
 
 import '../../core/geometry/normalized_rect.dart';
+import '../../engines/detection/face_landmark_detector.dart';
 import '../../engines/tracking/multi_person_tracker.dart';
 
 /// Paints normalized tracked-person boxes over the camera's cover-fitted view.
@@ -13,6 +14,8 @@ class PersonOverlayPainter extends CustomPainter {
     this.selectedTrackId,
     this.selectedTargetBox,
     this.targetTrackingLost = false,
+    this.selectedTargetName,
+    this.faceLandmarks = const [],
   });
 
   final List<TrackedPerson> people;
@@ -21,6 +24,8 @@ class PersonOverlayPainter extends CustomPainter {
   final int? selectedTrackId;
   final NormalizedRect? selectedTargetBox;
   final bool targetTrackingLost;
+  final String? selectedTargetName;
+  final List<FaceLandmarkObservation> faceLandmarks;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -114,7 +119,9 @@ class PersonOverlayPainter extends CustomPainter {
       );
       final label = TextPainter(
         text: TextSpan(
-          text: targetTrackingLost ? 'TARGET LOST • SEARCHING' : 'LOCKED TARGET',
+          text: targetTrackingLost
+              ? 'TARGET LOST • ${selectedTargetName ?? 'TARGET'}'
+              : 'LOCKED • ${selectedTargetName ?? 'TARGET'}',
           style: const TextStyle(
             color: Colors.white,
             fontSize: 12,
@@ -135,6 +142,34 @@ class PersonOverlayPainter extends CustomPainter {
       );
       label.paint(canvas, labelRect.topLeft + const Offset(6, 4));
     }
+    final landmarkPaint = Paint()
+      ..color = const Color(0xFFFFD166)
+      ..style = PaintingStyle.fill;
+    final landmarkLinePaint = Paint()
+      ..color = const Color(0xCC20C6C1)
+      ..strokeWidth = 1.6
+      ..style = PaintingStyle.stroke;
+    for (final face in faceLandmarks) {
+      final pointsByName = <String, Offset>{};
+      for (final point in face.points) {
+        final position = transform.map(
+          point.position.dx * imageSize.width,
+          point.position.dy * imageSize.height,
+        );
+        pointsByName[point.name] = position;
+        canvas.drawCircle(position, 3.2, landmarkPaint);
+      }
+      final leftEye = pointsByName['left eye'];
+      final rightEye = pointsByName['right eye'];
+      final nose = pointsByName['nose'];
+      final mouth = pointsByName['mouth'];
+      if (leftEye != null && rightEye != null) {
+        canvas.drawLine(leftEye, rightEye, landmarkLinePaint);
+      }
+      if (nose != null && mouth != null) {
+        canvas.drawLine(nose, mouth, landmarkLinePaint);
+      }
+    }
     canvas.restore();
   }
 
@@ -145,5 +180,7 @@ class PersonOverlayPainter extends CustomPainter {
       oldDelegate.mirror != mirror ||
       oldDelegate.selectedTrackId != selectedTrackId ||
       oldDelegate.selectedTargetBox != selectedTargetBox ||
-      oldDelegate.targetTrackingLost != targetTrackingLost;
+      oldDelegate.targetTrackingLost != targetTrackingLost ||
+      oldDelegate.selectedTargetName != selectedTargetName ||
+      oldDelegate.faceLandmarks != faceLandmarks;
 }

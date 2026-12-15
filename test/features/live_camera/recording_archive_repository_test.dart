@@ -30,6 +30,7 @@ void main() {
         'videoFile': video.path,
         'audioFile': audio.path,
         'videoStartedAt': '2026-12-15T08:00:00.000Z',
+        'audioStartOffsetMs': 240,
       }));
 
       final entries = await const RecordingArchiveRepository().list(root.path);
@@ -39,6 +40,7 @@ void main() {
       expect(entries.single.videoExists, isTrue);
       expect(entries.single.audioExists, isTrue);
       expect(entries.single.canMux, isTrue);
+      expect(entries.single.audioStartOffsetMs, 240);
     });
 
     test('keeps video-only recording visible and marks it non-muxable', () async {

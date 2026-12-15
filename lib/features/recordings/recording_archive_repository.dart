@@ -10,6 +10,7 @@ class RecordingArchiveEntry {
     required this.recordedAt,
     required this.videoExists,
     required this.audioExists,
+    this.audioStartOffsetMs = 0,
   });
 
   final String id;
@@ -19,6 +20,7 @@ class RecordingArchiveEntry {
   final DateTime? recordedAt;
   final bool videoExists;
   final bool audioExists;
+  final int audioStartOffsetMs;
 
   bool get hasAnyMedia => videoExists || audioExists;
   bool get canMux => videoExists && audioExists;
@@ -59,6 +61,7 @@ class RecordingArchiveRepository {
       if (!videoExists && !audioExists) continue;
 
       final timestamp = metadata['videoStartedAt'] as String?;
+      final rawAudioOffset = metadata['audioStartOffsetMs'];
       entries.add(RecordingArchiveEntry(
         id: id,
         metadataPath: metadataFile.path,
@@ -67,6 +70,7 @@ class RecordingArchiveRepository {
         recordedAt: timestamp == null ? null : DateTime.tryParse(timestamp),
         videoExists: videoExists,
         audioExists: audioExists,
+        audioStartOffsetMs: rawAudioOffset is num ? rawAudioOffset.round() : 0,
       ));
     }
 

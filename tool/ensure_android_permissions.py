@@ -43,3 +43,15 @@ if application is None:
 application.set(android + "requestLegacyExternalStorage", "true")
 
 tree.write(manifest, encoding="utf-8", xml_declaration=True)
+
+
+# Flutter creates the Android scaffold in CI; install the app's custom native
+# recording-export channel into that generated project.
+activity_source = Path("tool/android/MainActivity.kt")
+activity_destination = Path(
+    "android/app/src/main/kotlin/com/example/object_lock_ai/MainActivity.kt"
+)
+if not activity_source.is_file():
+    raise SystemExit(f"Native recording activity template not found: {activity_source}")
+activity_destination.parent.mkdir(parents=True, exist_ok=True)
+activity_destination.write_text(activity_source.read_text(encoding="utf-8"), encoding="utf-8")

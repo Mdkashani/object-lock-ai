@@ -1,0 +1,116 @@
+import 'dart:typed_data';
+import 'dart:ui';
+
+import 'package:face_detection_tflite/face_detection_tflite.dart' as face;
+
+/// One face detected in an encoded image and its on-device embedding.
+///
+/// The embedding is biometric data. Keep it in memory only unless the user
+/// explicitly enables an enrollment workflow with protected local storage.
+class FaceEmbeddingObservation {
+  const FaceEmbeddingObservation({
+    required this.bounds,
+    required this.embedding,
+  });
+
+  /// Pixel-space bounds in the decoded source image.
+  final Rect bounds;
+
+  /// L2-normalized 256-dimensional vector from Intel face-reidentification-0095.
+  final Float32List embedding;
+}
+
+/// Isolated adapter for on-device face embedding extraction.
+///
+/// This module intentionally does not persist embeddings, assign names, or
+/// claim an identity. Callers must supply an explicit matching threshold that
+/// has been calibrated for their own camera, population, and operating
+/// conditions. The upstream LFW threshold is not a validated masked-face
+/// threshold.
+class FaceEmbeddingEngine {
+  face.FaceDetector? _detector;
+
+  bool get isInitialized => _detector != null;
+
+  Future<void> initialize() async {
+    if (_detector != null) return;
+    _detector = await face.FaceDetector.create(
+      model: face.FaceDetectionModel.backCamera,
+    );
+  }
+
+  /// Detects all faces in [encodedImage] and extracts one embedding per face.
+  ///
+  /// Input must be an encoded JPEG/PNG image. CameraImage YUV frames must be
+  /// converted to an encoded image by the caller; this adapter deliberately
+  /// does not add a second camera-frame conversion path to the live pipeline.
+  Future<List<FaceEmbeddingObservation>> extractFromEncodedImage(
+    Uint8List encodedImage,
+  ) async {
+    if (encodedImage.isEmpty) {
+      throw ArgumentError.value(encodedImage, 'encodedImage', 'Must not be empty.');
+    }
+    final detector = _detector;
+    if (detector == null) {
+      throw StateError('FaceEmbeddingEngine.initialize() must be called first.');
+    }
+
+    final faces = await detector.detectFacesFromBytes(
+      encodedImage,
+      mode: face.FaceDetectionMode.standard,
+    );
+    final observations = <FaceEmbeddingObservation>[];
+    for (final detectedFace in faces) {
+      final embedding = await detector.getFaceEmbedding(
+        detectedFace,
+        encodedImage,
+      );
+      if (!isValidEmbedding(embedding)) {
+        throw StateError('The face model returned an invalid embedding.');
+      }
+      observations.add(FaceEmbeddingObservation(
+        bounds: detectedFace.boundingBox,
+        embedding: embedding,
+      ));
+    }
+    return List.unmodifiable(observations);
+  }
+
+  /// Validates the output shape and rejects NaN, infinity, and zero vectors.
+  static bool isValidEmbedding(Float32List vector) {
+    if (vector.length != 256) return false;
+    var squaredNorm = 0.0;
+    for (final value in vector) {
+      if (!value.isFinite) return false;
+      squaredNorm += value * value;
+    }
+    return squaredNorm.isFinite && squaredNorm > 1e-12;
+  }
+
+  /// Cosine similarity for two vectors emitted by the same model version.
+  static double similarity(Float32List a, Float32List b) {
+    if (!isValidEmbedding(a) || !isValidEmbedding(b)) {
+      throw ArgumentError('Both inputs must be valid 256-dimensional embeddings.');
+    }
+    return face.FaceDetector.compareFaces(a, b);
+  }
+
+  /// Returns a match decision only when the caller supplies a calibrated
+  /// threshold. This does not imply reliable recognition with face masks.
+  static bool matches(
+    Float32List a,
+    Float32List b, {
+    required double threshold,
+  }) {
+    if (!threshold.isFinite || threshold < 0 || threshold > 1) {
+      throw ArgumentError.value(threshold, 'threshold', 'Must be between 0 and 1.');
+    }
+    return similarity(a, b) >= threshold;
+  }
+
+  Future<void> dispose() async {
+    final detector = _detector;
+    _detector = null;
+    await detector?.dispose();
+  }
+}

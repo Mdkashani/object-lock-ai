@@ -791,6 +791,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
           );
           final audioStartCompletedAt = DateTime.now();
           audioStarted = true;
+          _isRecording = true;
           audioStartedAt = audioStartRequestedAt.add(
             Duration(
               milliseconds:
@@ -951,6 +952,20 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         ].join(' ');
       });
     } catch (error) {
+      final session = _activeRecordingSession;
+      if (session != null) {
+        try {
+          final recovered = await const RecordingSessionFinalizer().finalize(
+            session: session,
+            audioPath: audioPath ?? _lastRecordingPath,
+            audioStoppedAt: audioStoppedAt,
+          );
+          _lastVideoPath = recovered.videoPath;
+          _lastAudioPath = recovered.audioPath;
+        } catch (_) {
+          // Keep the original failure visible; no invalid archive entry is made.
+        }
+      }
       if (!mounted) return;
       setState(() {
         _isRecording = false;

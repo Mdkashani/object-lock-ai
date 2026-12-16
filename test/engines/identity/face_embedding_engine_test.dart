@@ -7,9 +7,10 @@ void main() {
   group('FaceEmbeddingEngine', () {
     test('accepts only finite 256-dimensional embeddings', () {
       expect(
-        FaceEmbeddingEngine.isValidEmbedding(Float32List(256)),
+        FaceEmbeddingEngine.isValidEmbedding(Float32List(256)..[0] = 1),
         isTrue,
       );
+      expect(FaceEmbeddingEngine.isValidEmbedding(Float32List(256)), isFalse);
       expect(
         FaceEmbeddingEngine.isValidEmbedding(Float32List(128)),
         isFalse,

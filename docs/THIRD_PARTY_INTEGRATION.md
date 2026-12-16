@@ -143,10 +143,10 @@ The luma motion analyzer runs on the Y plane with median brightness-offset compe
 - The selected target is rendered as one distinct lock overlay; its regular detector outline is hidden to avoid drawing two boxes around the same selection.
 - The template tracker is a lightweight appearance-matching fallback. It is not license-plate OCR, does not identify object meaning, and cannot promise recovery after long occlusion, abrupt scale changes, or a similar-looking object entering the search area. Physical-device tuning is still required.
 
-## Explicitly not implemented or claimed
+## Face embedding adapter (2026-12-16)\n\n- `face_detection_tflite: ^7.0.1` is used through the project-owned `FaceEmbeddingEngine` boundary.\n- The adapter accepts encoded JPEG/PNG input, detects all faces, and extracts a 256-dimensional embedding for each face. It does not own the camera lifecycle or persistent biometric storage.\n- The model comparison threshold must be supplied by the caller and calibrated for the target device and population. The upstream LFW threshold is not a validated masked-face threshold.\n- Model source/licence review and the exclusion rationale for the other three candidates are recorded in `docs/FOUR_REPOSITORY_AUDIT.md`.\n\n## Explicitly not implemented or claimed
 
 - Full ByteTrack implementation, Kalman filtering, or appearance embeddings.
-- Face recognition or identity verification.
+- Live-camera face identity matching, persistent enrollment, and verified identity mapping. A separate encoded-image embedding adapter now exists, but it is not connected to the camera stream or an enrollment store.
 - Cross-camera re-identification.
 - Verified employee identity mapping.
 - Entry/exit zone events, attendance, or payroll integration.

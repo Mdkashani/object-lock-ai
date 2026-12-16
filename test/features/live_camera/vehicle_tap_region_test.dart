@@ -1,5 +1,4 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:object_lock_ai/core/geometry/normalized_rect.dart';
 import 'package:object_lock_ai/features/live_camera/person_selection.dart';
 
 void main() {

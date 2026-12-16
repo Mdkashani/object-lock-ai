@@ -224,11 +224,17 @@ class SelectedTargetLock {
 class MultiTargetSelection {
   final Map<int, NormalizedRect> _boxes = {};
   final Set<int> _lostTrackIds = {};
+  final Map<int, String> _names = {};
+  int? _activeTrackId;
 
   Set<int> get selectedTrackIds => Set.unmodifiable(_boxes.keys);
   Map<int, NormalizedRect> get boxes => Map.unmodifiable(_boxes);
   Set<int> get lostTrackIds => Set.unmodifiable(_lostTrackIds);
+  Map<int, String> get names => Map.unmodifiable(_names);
+  int? get activeTrackId => _activeTrackId;
   int get count => _boxes.length;
+
+  String? nameFor(int trackId) => _names[trackId];
 
   /// Adds [person], or removes it when it is already selected.
   /// Returns true when the subject is selected after this operation.
@@ -240,7 +246,26 @@ class MultiTargetSelection {
     }
     _boxes[id] = person.detection.box;
     _lostTrackIds.remove(id);
+    _activeTrackId = id;
     return true;
+  }
+
+  /// Stores a display name only while the corresponding track is selected.
+  bool setName(int trackId, String name) {
+    if (!_boxes.containsKey(trackId)) return false;
+    final normalized = name.trim();
+    if (normalized.isEmpty) {
+      _names.remove(trackId);
+    } else {
+      _names[trackId] = normalized;
+    }
+    _activeTrackId = trackId;
+    return true;
+  }
+
+  /// Clears only the active editing target, preserving all selected tracks.
+  void clearActiveSelection() {
+    _activeTrackId = null;
   }
 
   /// Updates each selected subject only from its own track ID.
@@ -261,11 +286,18 @@ class MultiTargetSelection {
 
   bool remove(int trackId) {
     _lostTrackIds.remove(trackId);
-    return _boxes.remove(trackId) != null;
+    _names.remove(trackId);
+    final removed = _boxes.remove(trackId) != null;
+    if (_activeTrackId == trackId) {
+      _activeTrackId = _boxes.isEmpty ? null : _boxes.keys.last;
+    }
+    return removed;
   }
 
   void clear() {
     _boxes.clear();
     _lostTrackIds.clear();
+    _names.clear();
+    _activeTrackId = null;
   }
 }

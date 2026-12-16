@@ -26,6 +26,7 @@ import 'features/live_camera/person_overlay_painter.dart';
 import 'features/live_camera/person_selection.dart';
 import 'features/live_camera/recording_session_paths.dart';
 import 'features/recordings/recording_gallery_screen.dart';
+import 'features/recordings/recording_session_finalizer.dart';
 
 void main() => runApp(const ObjectLockApp());
 
@@ -726,6 +727,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     var microphonePermissionGranted = false;
     String? microphoneWarning;
     var audioStarted = false;
+    var videoStartedOnPlatform = false;
     RecordingSessionPaths? session;
     try {
       final documents = await getApplicationDocumentsDirectory();
@@ -769,6 +771,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
           );
         },
       );
+      videoStartedOnPlatform = true;
       final videoStartCompletedAt = DateTime.now();
       final videoStartedAt = videoStartRequestedAt.add(
         Duration(
@@ -837,17 +840,43 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                     : 'Video recording is active. Audio capture is disabled in settings.');
       });
     } catch (error) {
+      String? recoveredAudioPath;
+      DateTime? recoveredAudioStoppedAt;
       if (audioStarted) {
         try {
-          await _recorder.stop();
+          recoveredAudioPath = await _recorder.stop() ?? session?.audioPath;
+          recoveredAudioStoppedAt = DateTime.now();
         } catch (_) {
           // The recorder may already have stopped after a platform failure.
+        }
+      }
+      if (videoStartedOnPlatform && session != null) {
+        try {
+          final temporaryVideo = await controller.stopVideoRecording();
+          final recovered = await const RecordingSessionFinalizer().finalize(
+            session: session,
+            temporaryVideoPath: temporaryVideo.path,
+            audioPath: recoveredAudioPath,
+            videoStoppedAt: DateTime.now(),
+            audioStoppedAt: recoveredAudioStoppedAt,
+          );
+          _lastVideoPath = recovered.videoPath;
+          _lastAudioPath = recovered.audioPath;
+          _activeRecordingSession = null;
+          try {
+            await File(temporaryVideo.path).delete();
+          } on FileSystemException {
+            // The camera plugin may already have moved or removed its cache file.
+          }
+        } catch (recoveryError) {
+          _videoMessage = 'Recording startup failed and recovery was incomplete: $recoveryError';
         }
       }
       if (!mounted) return;
       setState(() {
         _isRecording = false;
         _isVideoRecording = false;
+        _activeRecordingSession = null;
         _videoMessage = 'Could not start video recording: $error';
       });
     } finally {
@@ -893,34 +922,13 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       if (session == null) {
         throw StateError('Recording session metadata is missing.');
       }
-      final savedFile = await File(temporaryFile.path).copy(session.videoPath);
-      if (!await savedFile.exists() || await savedFile.length() == 0) {
-        throw FileSystemException('Recorded video is missing or empty.', savedFile.path);
-      }
-
-      String? metadataWarning;
-      try {
-        final metadataFile = File(session.metadataPath);
-        final decodedMetadata = await metadataFile.exists()
-            ? jsonDecode(await metadataFile.readAsString())
-            : null;
-        final metadata = decodedMetadata is Map
-            ? Map<String, dynamic>.from(decodedMetadata)
-            : <String, dynamic>{};
-        metadata.addAll({
-          'recordingId': session.id,
-          'videoFile': savedFile.path,
-          'audioFile': audioPath,
-          'videoStoppedAt': DateTime.now().toIso8601String(),
-          'audioStoppedAt': audioStoppedAt?.toIso8601String(),
-          'audioStatus': audioPath == null ? 'unavailable' : 'saved',
-        });
-        await metadataFile.writeAsString(jsonEncode(metadata));
-      } catch (error) {
-        metadataWarning = 'Recording metadata could not be finalized: $error';
-      }
-
-      const galleryMessage = 'Recording saved in the in-app archive.';
+      final finalized = await const RecordingSessionFinalizer().finalize(
+        session: session,
+        temporaryVideoPath: temporaryFile.path,
+        audioPath: audioPath,
+        videoStoppedAt: DateTime.now(),
+        audioStoppedAt: audioStoppedAt,
+      );
       try {
         await File(temporaryFile.path).delete();
       } on FileSystemException {
@@ -930,15 +938,16 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       setState(() {
         _isVideoRecording = false;
         _isRecording = false;
-        _lastVideoPath = savedFile.path;
-        _lastAudioPath = audioPath;
-        _lastRecordingPath = audioPath;
+        _lastVideoPath = finalized.videoPath;
+        _lastAudioPath = finalized.audioPath;
+        _lastRecordingPath = finalized.audioPath;
         _activeRecordingSession = null;
         _videoMessage = [
-          galleryMessage,
-          if (audioPath == null) 'Audio was not saved.' else 'Separate M4A audio saved.',
+          if (finalized.videoPath != null) 'Video saved in the in-app archive.',
+          if (finalized.audioPath != null) 'Separate M4A audio saved.',
+          if (finalized.videoPath == null) 'Video could not be finalized.',
+          if (finalized.audioPath == null) 'Audio was not saved.',
           if (audioWarning != null) audioWarning,
-          if (metadataWarning != null) metadataWarning,
         ].join(' ');
       });
     } catch (error) {
@@ -1222,29 +1231,54 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     }
   }
 
-  Future<void> _disposeRecorder() async {
-    if (_isRecording) {
-      try {
-        await _recorder.stop();
-      } catch (_) {
-        // The recorder may already have stopped during lifecycle teardown.
-      }
-    }
-    await _recorder.dispose();
-  }
-
   Future<void> _disposeCameraResources(CameraController? controller) async {
     await _stopPersonDetectionStream(controller: controller);
-    if (controller?.value.isRecordingVideo ?? false) {
-      try {
-        await controller!.stopVideoRecording();
-      } catch (_) {
-        // The camera plugin may already have stopped during teardown.
+    try {
+      String? audioPath;
+      DateTime? audioStoppedAt;
+      if (_isRecording) {
+        try {
+          audioPath = await _recorder.stop() ?? _activeRecordingSession?.audioPath;
+          audioStoppedAt = DateTime.now();
+        } catch (_) {
+          // Preserve video even if microphone finalization fails.
+        }
+        _isRecording = false;
       }
+
+      if (controller?.value.isRecordingVideo ?? false) {
+        final temporaryVideo = await controller!.stopVideoRecording();
+        final session = _activeRecordingSession;
+        if (session != null) {
+          final finalized = await const RecordingSessionFinalizer().finalize(
+            session: session,
+            temporaryVideoPath: temporaryVideo.path,
+            audioPath: audioPath,
+            videoStoppedAt: DateTime.now(),
+            audioStoppedAt: audioStoppedAt,
+          );
+          _lastVideoPath = finalized.videoPath;
+          _lastAudioPath = finalized.audioPath;
+          _activeRecordingSession = null;
+          try {
+            await File(temporaryVideo.path).delete();
+          } on FileSystemException {
+            // The camera plugin may already have moved or removed its cache file.
+          }
+        }
+      }
+    } catch (_) {
+      // Disposal must continue even when a platform recording cannot be recovered.
+    } finally {
+      try {
+        await _recorder.dispose();
+      } catch (_) {
+        // Recorder disposal is best-effort during widget teardown.
+      }
+      await controller?.dispose();
+      await _personDetector.dispose();
+      await _faceLandmarkDetector.close();
     }
-    await controller?.dispose();
-    await _personDetector.dispose();
-    await _faceLandmarkDetector.close();
   }
 
   @override
@@ -1254,7 +1288,6 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     final controller = _cameraController;
     _cameraController = null;
     unawaited(_cameraOperations.run(() => _disposeCameraResources(controller)));
-    unawaited(_disposeRecorder());
     super.dispose();
   }
 

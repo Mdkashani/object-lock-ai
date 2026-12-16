@@ -693,6 +693,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         ? null
         : _rawToDisplayRect(locked, _frameRotation(frame, controller));
     final selectedBox = visualBox;
+    _multiTargetSelection.clearActiveSelection();
     setState(() {
       _selectedTargetLock.select(
         trackId: null,
@@ -1006,8 +1007,12 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   }
 
   Future<void> _renameSelectedTarget() async {
-    if (_selectedTargetBox == null) return;
-    final controller = TextEditingController(text: _selectedTargetName ?? '');
+    final activeTrackId = _multiTargetSelection.activeTrackId;
+    if (activeTrackId == null && _selectedTargetBox == null) return;
+    final initialName = activeTrackId == null
+        ? _selectedTargetName ?? ''
+        : _multiTargetSelection.nameFor(activeTrackId) ?? '';
+    final controller = TextEditingController(text: initialName);
     final name = await showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -1035,10 +1040,15 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       ),
     );
     controller.dispose();
-    if (!mounted || name == null || name.isEmpty) return;
+    if (!mounted || name == null || name.trim().isEmpty) return;
+    final normalizedName = name.trim();
     setState(() {
-      _selectedTargetName = name;
-      _detectionMessage = 'سوژه انتخاب‌شده: $name';
+      if (activeTrackId != null) {
+        _multiTargetSelection.setName(activeTrackId, normalizedName);
+      } else {
+        _selectedTargetName = normalizedName;
+      }
+      _detectionMessage = 'سوژه انتخاب‌شده: $normalizedName';
     });
   }
 
@@ -1406,6 +1416,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                                 mirror: _cameras.isNotEmpty && _cameras[_activeCameraIndex].lensDirection == CameraLensDirection.front,
                                 selectedTrackIds: _multiTargetSelection.selectedTrackIds,
                                 selectedTrackBoxes: _multiTargetSelection.boxes,
+                                selectedTrackNames: _multiTargetSelection.names,
                                 lostTrackIds: _multiTargetSelection.lostTrackIds,
                                 selectedTargetBox: _selectedTargetBox,
                                 targetTrackingLost: _targetTrackingLost,
@@ -1499,7 +1510,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                               maxLines: 1, overflow: TextOverflow.ellipsis,
                               style: const TextStyle(fontSize: 11, color: Colors.white70),
                             )),
-                            if (_selectedTargetBox != null)
+                            if (_selectedTargetBox != null || _multiTargetSelection.activeTrackId != null)
                               IconButton(
                                 tooltip: 'نام‌گذاری سوژه',
                                 visualDensity: VisualDensity.compact,

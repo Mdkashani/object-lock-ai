@@ -36,7 +36,7 @@ Compatibility reviewed:
 - CI uses Flutter stable 3.50.3; the app's Dart lower bound is now >=3.10.0.
 - EfficientDet-Lite0 is used first; inference runs in the package's background isolate.
 - detectFromCameraImage performs camera-plane packing, color conversion, optional rotation, and downscaling off the UI thread.
-- The detector is configured for the COCO person category, score threshold 0.1, maximum 30 detections, and maximum frame dimension 640.
+- The detector is configured for all available COCO object categories, score threshold 0.1, maximum 30 detections, and maximum frame dimension 640.
 - Model weights are not part of the pub.dev package. CI runs dart run object_detection:download_models --models efficientdet_lite0.tflite --no-pubspec before analysis/build. The package downloader verifies the model checksum. The model is not committed to this repository.
 - The model is approximately 13.8 MB. Its MediaPipe/COCO attribution is retained in the NOTICE file.
 
@@ -97,7 +97,7 @@ rotationForFrame + detectionSize
         v
 EfficientDetPersonDetector
   object_detection / EfficientDet-Lite0
-  background isolate, person-only, score >=0.1, maxDim 640
+  background isolate, COCO object classes, score >=0.1, maxDim 640
         |
         v
 Normalized PersonDetection[]
@@ -119,7 +119,7 @@ The luma motion analyzer runs on the Y plane with median brightness-offset compe
 
 - Android-first Flutter camera preview, back-camera preference, camera switching, and lifecycle handling.
 - Silent MP4 recording remains independent from the detector. During recording, `startVideoRecording(onAvailable:)` supplies frames for motion analysis and bounded person inference; the separate image stream is not run concurrently.
-- EfficientDet-Lite0 person-only inference through a project-owned adapter.
+- EfficientDet-Lite0 COCO object-class inference through a project-owned adapter.
 - YUV420 camera stream, orientation compensation, frame throttling, and a 640-pixel maximum detection dimension.
 - Normalized person boxes and a cover-fit/mirror-aware live overlay.
 - ByteTrack-inspired high/low-confidence two-stage IoU association.

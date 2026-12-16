@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show mapEquals, setEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_litert/flutter_litert.dart';
 
@@ -14,6 +15,7 @@ class PersonOverlayPainter extends CustomPainter {
     this.selectedTrackId,
     this.selectedTrackIds = const {},
     this.selectedTrackBoxes = const {},
+    this.selectedTrackNames = const {},
     this.lostTrackIds = const {},
     this.selectedTargetBox,
     this.targetTrackingLost = false,
@@ -27,6 +29,7 @@ class PersonOverlayPainter extends CustomPainter {
   final int? selectedTrackId;
   final Set<int> selectedTrackIds;
   final Map<int, NormalizedRect> selectedTrackBoxes;
+  final Map<int, String> selectedTrackNames;
   final Set<int> lostTrackIds;
   final NormalizedRect? selectedTargetBox;
   final bool targetTrackingLost;
@@ -35,8 +38,12 @@ class PersonOverlayPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    if ((people.isEmpty && selectedTargetBox == null && lostTrackIds.isEmpty) ||
-        imageSize.width <= 0 || imageSize.height <= 0) {
+    if ((people.isEmpty &&
+            selectedTargetBox == null &&
+            lostTrackIds.isEmpty &&
+            faceLandmarks.isEmpty) ||
+        imageSize.width <= 0 ||
+        imageSize.height <= 0) {
       return;
     }
 
@@ -80,9 +87,13 @@ class PersonOverlayPainter extends CustomPainter {
         boxPaint,
       );
 
+      final customName = selectedTrackNames[person.trackId];
+      final displayName = customName == null || customName.isEmpty
+          ? person.detection.label.toUpperCase()
+          : customName;
       final label = TextPainter(
         text: TextSpan(
-          text: '${isSelected ? 'SELECTED • ' : ''}${person.detection.label.toUpperCase()} • ID ${person.trackId}  ${(person.detection.confidence * 100).round()}%',
+          text: '${isSelected ? 'SELECTED • ' : ''}$displayName • ID ${person.trackId}  ${(person.detection.confidence * 100).round()}%',
           style: const TextStyle(
             color: Colors.white,
             fontSize: 12,
@@ -124,9 +135,13 @@ class PersonOverlayPainter extends CustomPainter {
         RRect.fromRectAndRadius(rect, const Radius.circular(9)),
         lostPaint,
       );
+      final customName = selectedTrackNames[trackId];
+      final displayName = customName == null || customName.isEmpty
+          ? 'سوژه'
+          : customName;
       final label = TextPainter(
         text: TextSpan(
-          text: 'سوژه گم‌شده • ID $trackId',
+          text: '$displayName • گم‌شده • ID $trackId',
           style: const TextStyle(
             color: Colors.white,
             fontSize: 11,
@@ -231,9 +246,10 @@ class PersonOverlayPainter extends CustomPainter {
       oldDelegate.imageSize != imageSize ||
       oldDelegate.mirror != mirror ||
       oldDelegate.selectedTrackId != selectedTrackId ||
-      oldDelegate.selectedTrackIds != selectedTrackIds ||
-      oldDelegate.selectedTrackBoxes != selectedTrackBoxes ||
-      oldDelegate.lostTrackIds != lostTrackIds ||
+      !setEquals(oldDelegate.selectedTrackIds, selectedTrackIds) ||
+      !mapEquals(oldDelegate.selectedTrackBoxes, selectedTrackBoxes) ||
+      !mapEquals(oldDelegate.selectedTrackNames, selectedTrackNames) ||
+      !setEquals(oldDelegate.lostTrackIds, lostTrackIds) ||
       oldDelegate.selectedTargetBox != selectedTargetBox ||
       oldDelegate.targetTrackingLost != targetTrackingLost ||
       oldDelegate.selectedTargetName != selectedTargetName ||

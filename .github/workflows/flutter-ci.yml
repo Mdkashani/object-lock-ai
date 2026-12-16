@@ -36,6 +36,8 @@ jobs:
         run: flutter pub get
       - name: Bundle EfficientDet-Lite0 model
         run: dart run object_detection:download_models --models efficientdet_lite0.tflite --no-pubspec
+      - name: Bundle face detection, landmark, and embedding models
+        run: dart run face_detection_tflite:download_models --models face_detection_back.tflite,face_landmark.tflite,intel0095_float32.tflite --no-pubspec
       - name: Static analysis
         run: flutter analyze
       - name: Unit tests

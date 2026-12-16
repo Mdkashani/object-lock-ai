@@ -5,6 +5,49 @@ import 'package:flutter_litert/flutter_litert.dart' show CoverFitTransform;
 import '../../core/geometry/normalized_rect.dart';
 import '../../engines/tracking/multi_person_tracker.dart';
 
+/// Returns whether a COCO detection belongs to a supported vehicle class.
+bool isVehicleObjectCategory(String category) {
+  const vehicleCategories = {'car', 'truck', 'bus', 'motorcycle'};
+  return vehicleCategories.contains(category.trim().toLowerCase());
+}
+
+/// Builds a small normalized ROI around a tap on a detected vehicle.
+///
+/// The ROI is 8% of the shorter analyzed-image dimension on each side and is
+/// clipped to the image bounds. Invalid geometry returns null.
+NormalizedRect? createVehicleTapRegion({
+  required Offset normalizedTap,
+  required Size imageSize,
+}) {
+  final x = normalizedTap.dx;
+  final y = normalizedTap.dy;
+  if (!x.isFinite ||
+      !y.isFinite ||
+      x < 0 ||
+      x > 1 ||
+      y < 0 ||
+      y > 1 ||
+      !imageSize.width.isFinite ||
+      !imageSize.height.isFinite ||
+      imageSize.width <= 0 ||
+      imageSize.height <= 0) {
+    return null;
+  }
+
+  final shorterSide = imageSize.width < imageSize.height
+      ? imageSize.width
+      : imageSize.height;
+  final sidePixels = shorterSide * 0.08;
+  final halfWidth = sidePixels / imageSize.width / 2;
+  final halfHeight = sidePixels / imageSize.height / 2;
+  final left = (x - halfWidth).clamp(0.0, 1.0).toDouble();
+  final top = (y - halfHeight).clamp(0.0, 1.0).toDouble();
+  final right = (x + halfWidth).clamp(0.0, 1.0).toDouble();
+  final bottom = (y + halfHeight).clamp(0.0, 1.0).toDouble();
+  if (right <= left || bottom <= top) return null;
+  return NormalizedRect.fromLTRB(left, top, right, bottom);
+}
+
 /// Returns the temporary track ID under [position] in the visible preview.
 ///
 /// The mapping is identical to the overlay's cover-fit crop and front-camera

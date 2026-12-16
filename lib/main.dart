@@ -600,21 +600,6 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       }
     }
 
-    // Detector-backed subjects are multi-select: tapping an already selected
-    // subject toggles it off without disturbing the other selected tracks.
-    if (selectedPerson != null) {
-      final selected = _multiTargetSelection.toggle(selectedPerson);
-      _selectedTargetLock.clear();
-      _selectedTargetName = null;
-      _objectTracker.clear();
-      setState(() {
-        _detectionMessage = selected
-            ? '${_multiTargetSelection.count} سوژه انتخاب شده است.'
-            : 'انتخاب سوژه لغو شد • ${_multiTargetSelection.count} سوژه باقی مانده است.';
-      });
-      return;
-    }
-
     // Use the same inverse cover-fit transform as the preview overlay.
     // Invalid taps are ignored rather than clamped onto an image edge.
     final normalizedTap = mapPreviewTapToNormalizedPoint(
@@ -624,31 +609,75 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       mirror: isFrontCamera,
     );
     if (normalizedTap == null) return;
+
+    // Detector-backed objects remain independently multi-selectable. For
+    // vehicles, also preserve the prior tap-region lock (for example, a
+    // specific visible part of a vehicle) without replacing the track box.
+    if (selectedPerson != null) {
+      final selected = _multiTargetSelection.toggle(selectedPerson);
+      final isVehicle = isVehicleObjectCategory(
+        selectedPerson.detection.label,
+      );
+      if (selected && isVehicle) {
+        final tapRegion = createVehicleTapRegion(
+          normalizedTap: normalizedTap,
+          imageSize: imageSize,
+        );
+        final rawTarget = tapRegion == null
+            ? null
+            : _displayToRawRect(
+                tapRegion,
+                _frameRotation(frame, controller),
+              );
+        final plane = frame.planes.first;
+        final locked = rawTarget == null
+            ? null
+            : _objectTracker.select(
+                luma: plane.bytes,
+                width: frame.width,
+                height: frame.height,
+                rowStride: plane.bytesPerRow,
+                pixelStride: plane.bytesPerPixel ?? 1,
+                target: rawTarget,
+              );
+        final visualBox = locked == null
+            ? null
+            : _rawToDisplayRect(
+                locked,
+                _frameRotation(frame, controller),
+              );
+        _selectedTargetLock.select(trackId: null, box: visualBox);
+        _selectedTargetName = 'خودرو • محدوده انتخابی';
+      } else {
+        _selectedTargetLock.clear();
+        _selectedTargetName = null;
+        _objectTracker.clear();
+      }
+      setState(() {
+        _detectionMessage = !selected
+            ? 'انتخاب سوژه لغو شد • ${_multiTargetSelection.count} سوژه باقی مانده است.'
+            : isVehicle
+                ? 'خودرو انتخاب شد؛ محدوده لمس‌شده جداگانه قفل شد.'
+                : '${_multiTargetSelection.count} سوژه انتخاب شده است.';
+      });
+      return;
+    }
     final normalizedX = normalizedTap.dx;
     final normalizedY = normalizedTap.dy;
 
-    final selectedLabel = selectedPerson?.detection.label.toLowerCase();
-    // Vehicle detections cover the whole vehicle. Use the actual tapped
-    // sub-region instead, so a tap on a visible plate can lock the plate area
-    // rather than the entire car. Other recognized objects use their model box.
-    final useTapRegion = selectedPerson == null ||
-        const {'car', 'truck', 'bus', 'motorcycle'}.contains(selectedLabel);
-    final target = useTapRegion
-        ? (() {
-            final sidePixels = (imageSize.width < imageSize.height
-                    ? imageSize.width
-                    : imageSize.height) *
-                (selectedPerson == null ? 0.16 : 0.08);
-            final halfWidth = sidePixels / imageSize.width / 2;
-            final halfHeight = sidePixels / imageSize.height / 2;
-            return NormalizedRect.fromLTRB(
-              normalizedX - halfWidth,
-              normalizedY - halfHeight,
-              normalizedX + halfWidth,
-              normalizedY + halfHeight,
-            );
-          })()
-        : selectedPerson.detection.box;
+    // A tap outside a detector box selects a small image ROI.
+    final sidePixels = (imageSize.width < imageSize.height
+            ? imageSize.width
+            : imageSize.height) *
+        0.16;
+    final halfWidth = sidePixels / imageSize.width / 2;
+    final halfHeight = sidePixels / imageSize.height / 2;
+    final target = NormalizedRect.fromLTRB(
+      normalizedX - halfWidth,
+      normalizedY - halfHeight,
+      normalizedX + halfWidth,
+      normalizedY + halfHeight,
+    );
 
     final plane = frame.planes.first;
     final rawTarget = _displayToRawRect(target, _frameRotation(frame, controller));
@@ -663,20 +692,16 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     final visualBox = locked == null
         ? null
         : _rawToDisplayRect(locked, _frameRotation(frame, controller));
-    final selectedBox = selectedPerson?.detection.box ?? visualBox;
+    final selectedBox = visualBox;
     setState(() {
       _selectedTargetLock.select(
         trackId: null,
         box: selectedBox,
       );
-      _selectedTargetName = selectedPerson == null
-          ? 'سوژه دستی'
-          : 'سوژه ${selectedPerson.trackId}';
+      _selectedTargetName = 'سوژه دستی';
       _detectionMessage = selectedBox == null
           ? 'Could not initialize visual lock. Tap a larger visible area.'
-          : selectedPersonId == null
-              ? 'Visual target locked. Tracking the tapped image region.'
-              : 'Detected object locked • ID $selectedPersonId.';
+          : 'Visual target locked. Tracking the tapped image region.';
     });
   }
 

@@ -35,8 +35,12 @@ class PersonOverlayPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    if ((people.isEmpty && selectedTargetBox == null && lostTrackIds.isEmpty) ||
-        imageSize.width <= 0 || imageSize.height <= 0) {
+    if ((people.isEmpty &&
+            selectedTargetBox == null &&
+            lostTrackIds.isEmpty &&
+            faceLandmarks.isEmpty) ||
+        imageSize.width <= 0 ||
+        imageSize.height <= 0) {
       return;
     }
 

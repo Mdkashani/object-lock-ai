@@ -13,8 +13,8 @@ bool isVehicleObjectCategory(String category) {
 
 /// Builds a small normalized ROI around a tap on a detected vehicle.
 ///
-/// The ROI is 8% of the shorter analyzed-image dimension on each side and is
-/// clipped to the image bounds. Invalid geometry returns null.
+/// The ROI is square in pixel space, with a side equal to 8% of the shorter
+/// image dimension. It is clipped to image bounds; invalid geometry returns null.
 NormalizedRect? createVehicleTapRegion({
   required Offset normalizedTap,
   required Size imageSize,

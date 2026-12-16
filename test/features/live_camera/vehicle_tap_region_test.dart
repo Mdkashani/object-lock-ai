@@ -1,3 +1,5 @@
+import 'dart:ui';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:object_lock_ai/features/live_camera/person_selection.dart';
 

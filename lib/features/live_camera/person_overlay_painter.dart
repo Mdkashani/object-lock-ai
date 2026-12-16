@@ -135,9 +135,13 @@ class PersonOverlayPainter extends CustomPainter {
         RRect.fromRectAndRadius(rect, const Radius.circular(9)),
         lostPaint,
       );
+      final customName = selectedTrackNames[trackId];
+      final displayName = customName == null || customName.isEmpty
+          ? 'سوژه'
+          : customName;
       final label = TextPainter(
         text: TextSpan(
-          text: '${selectedTrackNames[trackId] ?? 'سوژه'} • گم‌شده • ID $trackId',
+          text: '$displayName • گم‌شده • ID $trackId',
           style: const TextStyle(
             color: Colors.white,
             fontSize: 11,

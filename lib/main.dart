@@ -1042,12 +1042,12 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     controller.dispose();
     if (!mounted || name == null || name.trim().isEmpty) return;
     final normalizedName = name.trim();
+    if (activeTrackId != null &&
+        !_multiTargetSelection.setName(activeTrackId, normalizedName)) {
+      return;
+    }
     setState(() {
-      if (activeTrackId != null) {
-        _multiTargetSelection.setName(activeTrackId, normalizedName);
-      } else {
-        _selectedTargetName = normalizedName;
-      }
+      if (activeTrackId == null) _selectedTargetName = normalizedName;
       _detectionMessage = 'سوژه انتخاب‌شده: $normalizedName';
     });
   }

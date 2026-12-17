@@ -69,11 +69,36 @@ class FaceEmbeddingEngine {
         throw StateError('The face model returned an invalid embedding.');
       }
       observations.add(FaceEmbeddingObservation(
-        bounds: detectedFace.boundingBox,
+        bounds: _rectFromBoundingBox(detectedFace.boundingBox),
         embedding: embedding,
       ));
     }
     return List.unmodifiable(observations);
+  }
+
+  /// Converts all four corners to an axis-aligned rectangle in source pixels.
+  static Rect _rectFromBoundingBox(face.BoundingBox box) {
+    final corners = box.corners;
+    if (corners.isEmpty) {
+      throw StateError('The face model returned an empty bounding box.');
+    }
+    var left = corners.first.x;
+    var top = corners.first.y;
+    var right = left;
+    var bottom = top;
+    for (final point in corners.skip(1)) {
+      if (!point.x.isFinite || !point.y.isFinite) {
+        throw StateError('The face model returned non-finite face bounds.');
+      }
+      if (point.x < left) left = point.x;
+      if (point.x > right) right = point.x;
+      if (point.y < top) top = point.y;
+      if (point.y > bottom) bottom = point.y;
+    }
+    if (right <= left || bottom <= top) {
+      throw StateError('The face model returned an invalid face rectangle.');
+    }
+    return Rect.fromLTRB(left, top, right, bottom);
   }
 
   /// Validates the output shape and rejects NaN, infinity, and zero vectors.

@@ -31,6 +31,7 @@ class _RecordingGalleryScreenState extends State<RecordingGalleryScreen> {
   List<RecordingArchiveEntry> _entries = const [];
   bool _loading = true;
   bool _exporting = false;
+  String? _deletingId;
   String? _playingAudioPath;
   String? _error;
   StreamSubscription<PlayerState>? _playerStateSubscription;
@@ -201,6 +202,66 @@ class _RecordingGalleryScreenState extends State<RecordingGalleryScreen> {
     }
   }
 
+  String _formatBytes(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) {
+      return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    }
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+
+  String _formatDuration(Duration duration) {
+    final hours = duration.inHours;
+    final minutes = duration.inMinutes.remainder(60);
+    final seconds = duration.inSeconds.remainder(60);
+    if (hours > 0) {
+      return '${hours.toString().padLeft(2, '0')}:${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
+    }
+    return '${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
+  }
+
+  Future<void> _deleteEntry(RecordingArchiveEntry entry) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('حذف ضبط از آرشیو؟'),
+        content: Text(
+          'ویدئو، صدای جداگانه و اطلاعات این ضبط حذف می‌شوند. '
+          'این عملیات قابل بازگشت نیست.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('انصراف'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('حذف دائمی'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || _deletingId != null) return;
+    setState(() => _deletingId = entry.id);
+    try {
+      await widget.archive.delete(widget.rootPath, entry);
+      await _loadArchive();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('ضبط از آرشیو حذف شد.')),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('حذف ضبط ناموفق بود: $error')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _deletingId = null);
+    }
+  }
+
   Future<void> _openVideo(RecordingArchiveEntry entry) async {
     if (!entry.videoExists) return;
     await showDialog<void>(
@@ -267,12 +328,37 @@ class _RecordingGalleryScreenState extends State<RecordingGalleryScreen> {
                                         const Icon(Icons.movie_outlined, color: Color(0xFF20C6C1)),
                                         const SizedBox(width: 9),
                                         Expanded(
-                                          child: Text(
-                                            entry.recordedAt?.toLocal().toString() ?? entry.id,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(fontWeight: FontWeight.w700),
+                                          child: Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                entry.recordedAt?.toLocal().toString() ?? entry.id,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(fontWeight: FontWeight.w700),
+                                              ),
+                                              const SizedBox(height: 3),
+                                              Text(
+                                                '${entry.duration == null ? 'مدت نامشخص' : _formatDuration(entry.duration!)} • '
+                                                '${_formatBytes(entry.videoSizeBytes + entry.audioSizeBytes)}',
+                                                style: const TextStyle(fontSize: 11, color: Colors.white54),
+                                              ),
+                                            ],
                                           ),
+                                        ),
+                                        PopupMenuButton<String>(
+                                          enabled: !_exporting && _deletingId == null,
+                                          onSelected: (value) {
+                                            if (value == 'delete') {
+                                              unawaited(_deleteEntry(entry));
+                                            }
+                                          },
+                                          itemBuilder: (_) => const [
+                                            PopupMenuItem(
+                                              value: 'delete',
+                                              child: Text('حذف ضبط'),
+                                            ),
+                                          ],
                                         ),
                                       ],
                                     ),
@@ -283,7 +369,9 @@ class _RecordingGalleryScreenState extends State<RecordingGalleryScreen> {
                                           child: _MediaTile(
                                             icon: Icons.videocam_outlined,
                                             title: 'ویدئو',
-                                            subtitle: entry.videoExists ? entry.videoPath.split(Platform.pathSeparator).last : 'موجود نیست',
+                                            subtitle: entry.videoExists
+                                                ? '${entry.videoPath.split(Platform.pathSeparator).last} • ${_formatBytes(entry.videoSizeBytes)}'
+                                                : 'موجود نیست',
                                             available: entry.videoExists,
                                             onTap: entry.videoExists ? () => _openVideo(entry) : null,
                                           ),
@@ -293,7 +381,9 @@ class _RecordingGalleryScreenState extends State<RecordingGalleryScreen> {
                                           child: _MediaTile(
                                             icon: Icons.graphic_eq,
                                             title: 'صدای جداگانه',
-                                            subtitle: entry.audioExists ? 'M4A' : 'موجود نیست',
+                                            subtitle: entry.audioExists
+                                                ? 'M4A • ${_formatBytes(entry.audioSizeBytes)}'
+                                                : 'موجود نیست',
                                             available: entry.audioExists,
                                             onTap: entry.audioExists ? () => _toggleAudio(entry) : null,
                                             trailing: entry.audioExists

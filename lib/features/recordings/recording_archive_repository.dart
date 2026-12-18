@@ -21,6 +21,9 @@ class RecordingArchiveEntry {
   final bool videoExists;
   final bool audioExists;
   final int audioStartOffsetMs;
+  final int videoSizeBytes;
+  final int audioSizeBytes;
+  final Duration? duration;
 
   bool get hasAnyMedia => videoExists || audioExists;
   bool get canMux => videoExists && audioExists;
@@ -57,21 +60,38 @@ class RecordingArchiveRepository {
       final audioPath = (metadata['audioFile'] as String?) ??
           '$rootPath/audio/$id.m4a';
       // Treat sidecar paths as untrusted; never expose files outside the archive.
-      final videoExists = await _isNonEmptyFileWithin(rootPath, videoPath, 'videos');
-      final audioExists = await _isNonEmptyFileWithin(rootPath, audioPath, 'audio');
+      final videoSizeBytes =
+          await _fileSizeWithin(rootPath, videoPath, 'videos');
+      final audioSizeBytes =
+          await _fileSizeWithin(rootPath, audioPath, 'audio');
+      final videoExists = videoSizeBytes > 0;
+      final audioExists = audioSizeBytes > 0;
       if (!videoExists && !audioExists) continue;
 
       final timestamp = metadata['videoStartedAt'] as String?;
+      final stoppedAt = metadata['videoStoppedAt'] as String?;
+      final recordedAt =
+          timestamp == null ? null : DateTime.tryParse(timestamp);
+      final videoStoppedAt =
+          stoppedAt == null ? null : DateTime.tryParse(stoppedAt);
+      final duration = recordedAt != null &&
+              videoStoppedAt != null &&
+              !videoStoppedAt.isBefore(recordedAt)
+          ? videoStoppedAt.difference(recordedAt)
+          : null;
       final rawAudioOffset = metadata['audioStartOffsetMs'];
       entries.add(RecordingArchiveEntry(
         id: id,
         metadataPath: metadataFile.path,
         videoPath: videoPath,
         audioPath: audioPath,
-        recordedAt: timestamp == null ? null : DateTime.tryParse(timestamp),
+        recordedAt: recordedAt,
         videoExists: videoExists,
         audioExists: audioExists,
         audioStartOffsetMs: rawAudioOffset is num ? rawAudioOffset.round() : 0,
+        videoSizeBytes: videoSizeBytes,
+        audioSizeBytes: audioSizeBytes,
+        duration: duration,
       ));
     }
 
@@ -86,7 +106,26 @@ class RecordingArchiveRepository {
     return entries;
   }
 
-  Future<bool> _isNonEmptyFileWithin(
+  Future<int> _fileSizeWithin(
+    String rootPath,
+    String candidatePath,
+    String mediaDirectory,
+  ) async {
+    final file = await _resolveFileWithin(
+      rootPath,
+      candidatePath,
+      mediaDirectory,
+    );
+    if (file == null) return 0;
+    try {
+      final size = await file.length();
+      return size > 0 ? size : 0;
+    } on FileSystemException {
+      return 0;
+    }
+  }
+
+  Future<File?> _resolveFileWithin(
     String rootPath,
     String candidatePath,
     String mediaDirectory,
@@ -97,11 +136,44 @@ class RecordingArchiveRepository {
         '$root${Platform.pathSeparator}$mediaDirectory',
       ).resolveSymbolicLinks();
       final candidate = File(candidatePath);
-      if (!await candidate.exists() || await candidate.length() <= 0) return false;
+      if (!await candidate.exists()) return null;
       final resolved = await candidate.resolveSymbolicLinks();
-      return resolved.startsWith('$mediaRoot${Platform.pathSeparator}');
+      if (!resolved.startsWith('$mediaRoot${Platform.pathSeparator}')) {
+        return null;
+      }
+      return File(resolved);
     } on FileSystemException {
-      return false;
+      return null;
+    }
+  }
+
+  /// Deletes only media files inside their expected archive subdirectories.
+  /// The sidecar is removed last so a partial filesystem failure stays visible.
+  Future<void> delete(
+    String rootPath,
+    RecordingArchiveEntry entry,
+  ) async {
+    final video = await _resolveFileWithin(
+      rootPath,
+      entry.videoPath,
+      'videos',
+    );
+    final audio = await _resolveFileWithin(
+      rootPath,
+      entry.audioPath,
+      'audio',
+    );
+    if (video != null) await video.delete();
+    if (audio != null) await audio.delete();
+
+    final root = await Directory(rootPath).resolveSymbolicLinks();
+    final metadata = File(entry.metadataPath);
+    if (await metadata.exists()) {
+      final resolved = await metadata.resolveSymbolicLinks();
+      final resolvedFile = File(resolved);
+      if (resolvedFile.parent.path == root && resolved.endsWith('.json')) {
+        await resolvedFile.delete();
+      }
     }
   }
 }

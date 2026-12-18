@@ -56,31 +56,51 @@ class RecordingArchiveRepository {
         // sidecar is damaged; file existence remains the source of truth.
       }
 
-      final id = (metadata['recordingId'] as String?) ??
+      final rawId = metadata['recordingId'];
+      final fallbackId =
           metadataFile.uri.pathSegments.last.replaceFirst('.json', '');
-      final videoPath = (metadata['videoFile'] as String?) ??
-          '$rootPath/videos/$id.mp4';
-      final audioPath = (metadata['audioFile'] as String?) ??
-          '$rootPath/audio/$id.m4a';
+      final id = rawId is String && rawId.trim().isNotEmpty
+          ? rawId.trim()
+          : fallbackId;
+      final rawVideoPath = metadata['videoFile'];
+      final rawAudioPath = metadata['audioFile'];
+      final videoPath = rawVideoPath is String
+          ? rawVideoPath
+          : '$rootPath/videos/$id.mp4';
+      final audioPath = rawAudioPath is String
+          ? rawAudioPath
+          : '$rootPath/audio/$id.m4a';
       // Treat sidecar paths as untrusted; never expose files outside the archive.
       final videoSizeBytes =
-          await _fileSizeWithin(rootPath, videoPath, 'videos');
+          await _fileSizeWithin(rootPath, videoPath, 'videos', '$id.mp4');
       final audioSizeBytes =
-          await _fileSizeWithin(rootPath, audioPath, 'audio');
+          await _fileSizeWithin(rootPath, audioPath, 'audio', '$id.m4a');
       final videoExists = videoSizeBytes > 0;
       final audioExists = audioSizeBytes > 0;
       if (!videoExists && !audioExists) continue;
 
-      final timestamp = metadata['videoStartedAt'] as String?;
-      final stoppedAt = metadata['videoStoppedAt'] as String?;
-      final recordedAt =
-          timestamp == null ? null : DateTime.tryParse(timestamp);
-      final videoStoppedAt =
-          stoppedAt == null ? null : DateTime.tryParse(stoppedAt);
-      final duration = recordedAt != null &&
-              videoStoppedAt != null &&
-              !videoStoppedAt.isBefore(recordedAt)
-          ? videoStoppedAt.difference(recordedAt)
+      final videoStartedRaw = metadata['videoStartedAt'];
+      final videoStoppedRaw = metadata['videoStoppedAt'];
+      final audioStartedRaw = metadata['audioStartedAt'];
+      final audioStoppedRaw = metadata['audioStoppedAt'];
+      final recordedAt = videoStartedRaw is String
+          ? DateTime.tryParse(videoStartedRaw)
+          : null;
+      final videoStoppedAt = videoStoppedRaw is String
+          ? DateTime.tryParse(videoStoppedRaw)
+          : null;
+      final audioStartedAt = audioStartedRaw is String
+          ? DateTime.tryParse(audioStartedRaw)
+          : null;
+      final audioStoppedAt = audioStoppedRaw is String
+          ? DateTime.tryParse(audioStoppedRaw)
+          : null;
+      final durationStart = recordedAt ?? audioStartedAt;
+      final durationEnd = videoStoppedAt ?? audioStoppedAt;
+      final duration = durationStart != null &&
+              durationEnd != null &&
+              !durationEnd.isBefore(durationStart)
+          ? durationEnd.difference(durationStart)
           : null;
       final rawAudioOffset = metadata['audioStartOffsetMs'];
       entries.add(RecordingArchiveEntry(
@@ -113,11 +133,13 @@ class RecordingArchiveRepository {
     String rootPath,
     String candidatePath,
     String mediaDirectory,
+    String expectedFileName,
   ) async {
     final file = await _resolveFileWithin(
       rootPath,
       candidatePath,
       mediaDirectory,
+      expectedFileName,
     );
     if (file == null) return 0;
     try {
@@ -132,6 +154,7 @@ class RecordingArchiveRepository {
     String rootPath,
     String candidatePath,
     String mediaDirectory,
+    String expectedFileName,
   ) async {
     try {
       final root = await Directory(rootPath).resolveSymbolicLinks();
@@ -141,10 +164,12 @@ class RecordingArchiveRepository {
       final candidate = File(candidatePath);
       if (!await candidate.exists()) return null;
       final resolved = await candidate.resolveSymbolicLinks();
-      if (!resolved.startsWith('$mediaRoot${Platform.pathSeparator}')) {
+      final resolvedFile = File(resolved);
+      if (resolvedFile.parent.path != mediaRoot ||
+          resolvedFile.uri.pathSegments.last != expectedFileName) {
         return null;
       }
-      return File(resolved);
+      return resolvedFile;
     } on FileSystemException {
       return null;
     }
@@ -160,11 +185,13 @@ class RecordingArchiveRepository {
       rootPath,
       entry.videoPath,
       'videos',
+      '${entry.id}.mp4',
     );
     final audio = await _resolveFileWithin(
       rootPath,
       entry.audioPath,
       'audio',
+      '${entry.id}.m4a',
     );
     if (video != null) await video.delete();
     if (audio != null) await audio.delete();
@@ -174,7 +201,8 @@ class RecordingArchiveRepository {
     if (await metadata.exists()) {
       final resolved = await metadata.resolveSymbolicLinks();
       final resolvedFile = File(resolved);
-      if (resolvedFile.parent.path == root && resolved.endsWith('.json')) {
+      if (resolvedFile.parent.path == root &&
+          resolvedFile.uri.pathSegments.last == '${entry.id}.json') {
         await resolvedFile.delete();
       }
     }

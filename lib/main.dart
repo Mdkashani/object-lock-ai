@@ -455,8 +455,10 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       );
       List<FaceMaskObservation> maskObservations = _maskObservations;
       String? maskErrorMessage;
+      var maskInferenceAttempted = false;
       final maskTimestamp = _frameClock.elapsedMilliseconds;
       if (_maskFrameGate.tryStart(maskTimestamp)) {
+        maskInferenceAttempted = true;
         try {
           if (!_faceMaskDetectionEngine.isInitialized) {
             await _faceMaskDetectionEngine.initialize();
@@ -483,6 +485,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       // frame for face detection and embedding extraction.
       List<FaceEmbeddingObservation> embeddings = const [];
       List<FaceIdentityMatch> candidates = const [];
+      String? identityErrorMessage;
       try {
         if (!_faceEmbeddingEngine.isInitialized) {
           await _faceEmbeddingEngine.initialize();
@@ -503,13 +506,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
           ));
         }
       } catch (identityError) {
-        if (mounted &&
-            generation == _detectionGeneration &&
-            identical(controller, _cameraController)) {
-          setState(() {
-            _faceIdentityMessage = 'Identity analysis unavailable: $identityError';
-          });
-        }
+        identityErrorMessage = 'Identity analysis unavailable: $identityError';
       }
 
       if (!mounted ||
@@ -524,22 +521,26 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       setState(() {
         _faceLandmarks = faces;
         _maskObservations = maskObservations;
-        _maskMessage = maskErrorMessage ?? (maskObservations.isEmpty
-            ? 'تشخیص ماسک آزمایشی: چهره‌ای در این فریم شناسایی نشد.'
-            : 'تشخیص ماسک آزمایشی • ماسک: ${maskObservations.where((item) => item.status == FaceMaskStatus.mask).length} • بدون ماسک: ${maskObservations.where((item) => item.status == FaceMaskStatus.noMask).length}');
+        _maskMessage = maskErrorMessage ??
+            (maskInferenceAttempted
+                ? maskObservations.isEmpty
+                    ? 'تشخیص ماسک آزمایشی: چهره‌ای در این فریم شناسایی نشد.'
+                    : 'تشخیص ماسک آزمایشی • ماسک: ${maskObservations.where((item) => item.status == FaceMaskStatus.mask).length} • بدون ماسک: ${maskObservations.where((item) => item.status == FaceMaskStatus.noMask).length}'
+                : _maskMessage);
         _latestFaceEmbeddings = embeddings;
         _faceLandmarkMessage = faces.isEmpty
             ? 'No facial landmarks in the current frame.'
             : '${faces.length} face(s) • $pointCount landmark points';
-        _faceIdentityMessage = embeddings.isEmpty
-            ? faces.isEmpty
-                ? 'No face detected in the current frame.'
-                : 'Face detected, but embedding is unavailable.'
-            : embeddings.length > 1
-                ? '${embeddings.length} faces • select one face to enroll; no name assigned'
-                : candidates.isEmpty
-                    ? 'Face detected • no enrolled identity match'
-                    : 'Possible match: ${candidates.first.record.name} • confirmation required';
+        _faceIdentityMessage = identityErrorMessage ??
+            (embeddings.isEmpty
+                ? faces.isEmpty
+                    ? 'No face detected in the current frame.'
+                    : 'Face detected, but embedding is unavailable.'
+                : embeddings.length > 1
+                    ? '${embeddings.length} faces • select one face to enroll; no name assigned'
+                    : candidates.isEmpty
+                        ? 'Face detected • no enrolled identity match'
+                        : 'Possible match: ${candidates.first.record.name} • confirmation required');
       });
     } catch (error) {
       if (mounted &&

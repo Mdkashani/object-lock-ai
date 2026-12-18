@@ -244,7 +244,17 @@ class _RecordingGalleryScreenState extends State<RecordingGalleryScreen> {
     if (confirmed != true || _deletingId != null) return;
     setState(() => _deletingId = entry.id);
     try {
+      if (_playingAudioPath == entry.audioPath) {
+        await _audioPlayer.stop();
+        _playingAudioPath = null;
+      }
       await widget.archive.delete(widget.rootPath, entry);
+      final thumbnail = File(
+        '${widget.rootPath}/.thumbnails/${entry.id}.jpg',
+      );
+      if (await thumbnail.exists()) await thumbnail.delete();
+      
+      if (!mounted) return;
       await _loadArchive();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

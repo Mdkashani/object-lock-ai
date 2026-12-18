@@ -20,6 +20,7 @@ class FaceMaskDetectionEngine {
   static const List<double> anchorRatios = [1,0.62,0.42];
   static final List<Float32List> _anchors = _generateAnchors();
   Interpreter? _interpreter;
+  IsolateInterpreter? _isolateInterpreter;
   int? _boxesIndex, _scoresIndex;
   bool get isInitialized => _interpreter != null;
 
@@ -41,48 +42,108 @@ class FaceMaskDetectionEngine {
       interpreter.close();
       throw StateError('Unexpected mask output shapes: ' + outputs.map((t)=>t.shape.toString()).join(','));
     }
-    _interpreter=interpreter;
+    try {
+      _isolateInterpreter = await IsolateInterpreter.create(
+        address: interpreter.address,
+        debugName: 'ObjectLockMaskDetector',
+      );
+      _interpreter = interpreter;
+    } catch (_) {
+      interpreter.close();
+      rethrow;
+    }
   }
 
   Future<List<FaceMaskObservation>> detect(CameraImage image, {required CameraFrameRotation? rotation}) async {
     final interpreter=_interpreter;
-    if (interpreter==null) throw StateError('Initialize mask detector first.');
+    final isolate=_isolateInterpreter;
+    if (interpreter==null || isolate==null) throw StateError('Initialize mask detector first.');
     if (image.format.group != ImageFormatGroup.yuv420 || image.planes.length<3) {
       throw ArgumentError('Mask detector requires three-plane YUV420 frames.');
     }
     final input=_preprocess(image,rotation);
     final boxes=Float32List(anchorCount*4), scores=Float32List(anchorCount*2);
-    interpreter.runForMultipleInputs(<Object>[input], <int,Object>{_boxesIndex!:boxes,_scoresIndex!:scores});
+    await isolate.runForMultipleInputs(<Object>[input], <int,Object>{_boxesIndex!:boxes,_scoresIndex!:scores});
     return decodeOutputs(boxes:boxes,scores:scores,originalWidth:image.width,originalHeight:image.height,rotation:rotation);
   }
 
   static Float32List _preprocess(CameraImage image, CameraFrameRotation? rotation) {
-    final w=image.width,h=image.height;
-    final swap=rotation==CameraFrameRotation.cw90 || rotation==CameraFrameRotation.cw270;
-    final rw=swap?h:w,rh=swap?w:h;
-    final yp=image.planes[0],up=image.planes[1],vp=image.planes[2];
-    final output=Float32List(inputWidth*inputHeight*3);
-    var out=0;
-    for(var oy=0;oy<inputHeight;oy++) {
-      final ry=math.min(rh-1,(oy*rh/inputHeight).floor()).toInt();
-      for(var ox=0;ox<inputWidth;ox++) {
-        final rx=math.min(rw-1,(ox*rw/inputWidth).floor()).toInt();
-        late final int sx,sy;
-        switch(rotation) {
-          case CameraFrameRotation.cw90: sx=ry; sy=h-1-rx;
-          case CameraFrameRotation.cw180: sx=w-1-rx; sy=h-1-ry;
-          case CameraFrameRotation.cw270: sx=w-1-ry; sy=rx;
-          case null: sx=rx; sy=ry;
+    final width = image.width;
+    final height = image.height;
+    final swap = rotation == CameraFrameRotation.cw90 ||
+        rotation == CameraFrameRotation.cw270;
+    final rotatedWidth = swap ? height : width;
+    final rotatedHeight = swap ? width : height;
+    final yPlane = image.planes[0];
+    final uPlane = image.planes[1];
+    final vPlane = image.planes[2];
+
+    (double, double, double) sampleYuv(int x, int y) {
+      final yIndex = y * yPlane.bytesPerRow +
+          x * (yPlane.bytesPerPixel ?? 1);
+      final chromaX = x ~/ 2;
+      final chromaY = y ~/ 2;
+      final uIndex = chromaY * uPlane.bytesPerRow +
+          chromaX * (uPlane.bytesPerPixel ?? 1);
+      final vIndex = chromaY * vPlane.bytesPerRow +
+          chromaX * (vPlane.bytesPerPixel ?? 1);
+      final luminance = 1.164 * math.max(0, yPlane.bytes[yIndex] - 16);
+      final u = (uPlane.bytes[uIndex] - 128).toDouble();
+      final v = (vPlane.bytes[vIndex] - 128).toDouble();
+      return (
+        (luminance + 1.596 * v).clamp(0, 255).toDouble(),
+        (luminance - 0.392 * u - 0.813 * v).clamp(0, 255).toDouble(),
+        (luminance + 2.017 * u).clamp(0, 255).toDouble(),
+      );
+    }
+
+    final output = Float32List(inputWidth * inputHeight * 3);
+    var out = 0;
+    for (var outputY = 0; outputY < inputHeight; outputY++) {
+      final rotatedY = ((outputY + 0.5) * rotatedHeight / inputHeight - 0.5)
+          .clamp(0, rotatedHeight - 1)
+          .toDouble();
+      for (var outputX = 0; outputX < inputWidth; outputX++) {
+        final rotatedX = ((outputX + 0.5) * rotatedWidth / inputWidth - 0.5)
+            .clamp(0, rotatedWidth - 1)
+            .toDouble();
+        late final double sourceX;
+        late final double sourceY;
+        switch (rotation) {
+          case CameraFrameRotation.cw90:
+            sourceX = rotatedY;
+            sourceY = height - 1 - rotatedX;
+          case CameraFrameRotation.cw180:
+            sourceX = width - 1 - rotatedX;
+            sourceY = height - 1 - rotatedY;
+          case CameraFrameRotation.cw270:
+            sourceX = width - 1 - rotatedY;
+            sourceY = rotatedX;
+          case null:
+            sourceX = rotatedX;
+            sourceY = rotatedY;
         }
-        final yi=sy*yp.bytesPerRow+sx*(yp.bytesPerPixel??1);
-        final ux=sx~/2,uy=sy~/2;
-        final ui=uy*up.bytesPerRow+ux*(up.bytesPerPixel??1);
-        final vi=uy*vp.bytesPerRow+ux*(vp.bytesPerPixel??1);
-        final y=math.max(0,yp.bytes[yi]-16).toDouble(),u=(up.bytes[ui]-128).toDouble(),v=(vp.bytes[vi]-128).toDouble();
-        final lum=1.164*y;
-        output[out++]=(lum+1.596*v).clamp(0,255).toDouble()/255;
-        output[out++]=(lum-0.392*u-0.813*v).clamp(0,255).toDouble()/255;
-        output[out++]=(lum+2.017*u).clamp(0,255).toDouble()/255;
+
+        final x0 = sourceX.floor();
+        final y0 = sourceY.floor();
+        final x1 = math.min(width - 1, x0 + 1).toInt();
+        final y1 = math.min(height - 1, y0 + 1).toInt();
+        final dx = sourceX - x0;
+        final dy = sourceY - y0;
+        final topLeft = sampleYuv(x0, y0);
+        final topRight = sampleYuv(x1, y0);
+        final bottomLeft = sampleYuv(x0, y1);
+        final bottomRight = sampleYuv(x1, y1);
+
+        double interpolate(double a, double b, double c, double d) {
+          final top = a * (1 - dx) + b * dx;
+          final bottom = c * (1 - dx) + d * dx;
+          return (top * (1 - dy) + bottom * dy) / 255;
+        }
+
+        output[out++] = interpolate(topLeft.$1, topRight.$1, bottomLeft.$1, bottomRight.$1);
+        output[out++] = interpolate(topLeft.$2, topRight.$2, bottomLeft.$2, bottomRight.$2);
+        output[out++] = interpolate(topLeft.$3, topRight.$3, bottomLeft.$3, bottomRight.$3);
       }
     }
     return output;
@@ -166,7 +227,14 @@ class FaceMaskDetectionEngine {
     return out;
   }
   static int get generatedAnchorCount=>_anchors.length;
-  Future<void> dispose() async {final i=_interpreter;_interpreter=null;i?.close();}
+  Future<void> dispose() async {
+    final isolate = _isolateInterpreter;
+    final interpreter = _interpreter;
+    _isolateInterpreter = null;
+    _interpreter = null;
+    await isolate?.close();
+    interpreter?.close();
+  }
 }
 class _Candidate {
   const _Candidate(this.rect,this.confidence,this.status);

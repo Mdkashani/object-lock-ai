@@ -11,6 +11,9 @@ class RecordingArchiveEntry {
     required this.videoExists,
     required this.audioExists,
     this.audioStartOffsetMs = 0,
+    required this.videoSizeBytes,
+    required this.audioSizeBytes,
+    this.duration,
   });
 
   final String id;

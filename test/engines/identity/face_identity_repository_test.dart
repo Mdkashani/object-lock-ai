@@ -5,9 +5,13 @@ import 'package:object_lock_ai/engines/identity/face_identity_repository.dart';
 
 class MemorySecureStore implements SecureStringStore {
   final Map<String, String> values = {};
+  int readCount = 0;
 
   @override
-  Future<String?> read(String key) async => values[key];
+  Future<String?> read(String key) async {
+    readCount++;
+    return values[key];
+  }
 
   @override
   Future<void> write(String key, String value) async {
@@ -97,6 +101,17 @@ void main() {
       expect(matches, hasLength(1));
       expect(matches.single.record.id, 'person-1');
       expect(matches.single.similarity, closeTo(1, 1e-6));
+    });
+
+    test('caches secure storage reads between live matching frames', () async {
+      await repository.list();
+      await repository.list();
+      await repository.findMatches(
+        Float32List(256)..[0] = 1,
+        threshold: 0.99,
+      );
+
+      expect(storage.readCount, 1);
     });
 
     test('deletes an enrolled identity from secure storage', () async {

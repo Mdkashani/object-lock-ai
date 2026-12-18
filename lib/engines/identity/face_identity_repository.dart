@@ -168,7 +168,7 @@ class FaceIdentityRepository {
       );
     }
 
-    final records = await list();
+    final records = (await list()).toList();
     if (records.any((record) => record.id == normalizedId)) {
       throw StateError('An identity with this ID is already enrolled.');
     }
@@ -184,7 +184,7 @@ class FaceIdentityRepository {
   }
 
   Future<void> delete(String id) async {
-    final records = await list();
+    final records = (await list()).toList();
     records.removeWhere((record) => record.id == id);
     if (records.isEmpty) {
       await _storage.delete(_storageKey);
@@ -210,7 +210,7 @@ class FaceIdentityRepository {
       );
     }
 
-    final records = await list();
+    final records = (await list()).toList();
     final matches = <FaceIdentityMatch>[];
     for (final record in records) {
       if (record.modelVersion != currentModelVersion) continue;

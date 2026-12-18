@@ -1478,7 +1478,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       await _personDetector.dispose();
       await _faceLandmarkDetector.close();
       await _faceEmbeddingEngine.dispose();
-    await _faceMaskDetectionEngine.dispose();
+      await _faceMaskDetectionEngine.dispose();
     }
   }
 

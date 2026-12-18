@@ -254,6 +254,16 @@ class _RecordingGalleryScreenState extends State<RecordingGalleryScreen> {
     return '${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
   }
 
+  String _formatDateTime(DateTime? value) {
+    if (value == null) return 'زمان ثبت نامشخص';
+    final date = value.toLocal();
+    final day = date.day.toString().padLeft(2, '0');
+    final month = date.month.toString().padLeft(2, '0');
+    final hour = date.hour.toString().padLeft(2, '0');
+    final minute = date.minute.toString().padLeft(2, '0');
+    return '${date.year}/$month/$day  •  $hour:$minute';
+  }
+
   Future<void> _deleteEntry(RecordingArchiveEntry entry) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -342,9 +352,19 @@ class _RecordingGalleryScreenState extends State<RecordingGalleryScreen> {
                 ? Center(child: Text(_error!, textAlign: TextAlign.center))
                 : _entries.isEmpty
                     ? const Center(
-                        child: Text(
-                          'هنوز ضبطی در آرشیو وجود ندارد.',
-                          style: TextStyle(color: Colors.white70),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.video_library_outlined, size: 56, color: Color(0xFF20C6C1)),
+                            const SizedBox(height: 14),
+                            const Text('هنوز ضبطی در آرشیو وجود ندارد.', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+                            const SizedBox(height: 8),
+                            const Text(
+                              'پس از ضبط ویدئو یا صدا، فایل‌های اصلی به‌صورت خصوصی در این بخش نمایش داده می‌شوند.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: Colors.white54, height: 1.5),
+                            ),
+                          ],
                         ),
                       )
                     : RefreshIndicator(
@@ -357,23 +377,71 @@ class _RecordingGalleryScreenState extends State<RecordingGalleryScreen> {
                           separatorBuilder: (_, __) => const SizedBox(height: 12),
                           itemBuilder: (context, index) {
                             if (index == 0) {
-                              return Wrap(
-                                spacing: 8,
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
-                                  FilterChip(
-                                    label: const Text('همه'),
-                                    selected: _filter == 'all',
-                                    onSelected: (_) => setState(() => _filter = 'all'),
+                                  Container(
+                                    padding: const EdgeInsets.all(16),
+                                    decoration: BoxDecoration(
+                                      gradient: const LinearGradient(
+                                        begin: Alignment.topRight,
+                                        end: Alignment.bottomLeft,
+                                        colors: [Color(0xFF1A2850), Color(0xFF11182F)],
+                                      ),
+                                      borderRadius: BorderRadius.circular(20),
+                                      border: Border.all(color: const Color(0x3320C6C1)),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        const DecoratedBox(
+                                          decoration: BoxDecoration(
+                                            color: Color(0x2220C6C1),
+                                            borderRadius: BorderRadius.all(Radius.circular(14)),
+                                          ),
+                                          child: SizedBox(
+                                            width: 48,
+                                            height: 48,
+                                            child: Icon(Icons.video_library_outlined, color: Color(0xFF20C6C1), size: 25),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 12),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              const Text('آرشیو ضبط‌ها', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                                              const SizedBox(height: 4),
+                                              Text(
+                                                '${_entries.length} ضبط ذخیره‌شده  •  ${_formatBytes(_entries.fold<int>(0, (total, entry) => total + entry.videoSizeBytes + entry.audioSizeBytes))}',
+                                                style: const TextStyle(fontSize: 11, color: Colors.white70),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
-                                  FilterChip(
-                                    label: const Text('ویدئو'),
-                                    selected: _filter == 'video',
-                                    onSelected: (_) => setState(() => _filter = 'video'),
-                                  ),
-                                  FilterChip(
-                                    label: const Text('صوت'),
-                                    selected: _filter == 'audio',
-                                    onSelected: (_) => setState(() => _filter = 'audio'),
+                                  const SizedBox(height: 12),
+                                  Wrap(
+                                    spacing: 8,
+                                    runSpacing: 8,
+                                    children: [
+                                      FilterChip(
+                                        label: const Text('همه'),
+                                        selected: _filter == 'all',
+                                        onSelected: (_) => setState(() => _filter = 'all'),
+                                      ),
+                                      FilterChip(
+                                        label: const Text('ویدئو'),
+                                        selected: _filter == 'video',
+                                        onSelected: (_) => setState(() => _filter = 'video'),
+                                      ),
+                                      FilterChip(
+                                        label: const Text('صوت'),
+                                        selected: _filter == 'audio',
+                                        onSelected: (_) => setState(() => _filter = 'audio'),
+                                      ),
+                                    ],
                                   ),
                                 ],
                               );
@@ -418,7 +486,7 @@ class _RecordingGalleryScreenState extends State<RecordingGalleryScreen> {
                                             crossAxisAlignment: CrossAxisAlignment.start,
                                             children: [
                                               Text(
-                                                entry.recordedAt?.toLocal().toString() ?? entry.id,
+                                                _formatDateTime(entry.recordedAt),
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
                                                 style: const TextStyle(fontWeight: FontWeight.w700),
@@ -513,8 +581,8 @@ class _VideoThumbnail extends StatelessWidget {
         builder: (context, snapshot) => ClipRRect(
           borderRadius: BorderRadius.circular(10),
           child: Container(
-            width: 64,
-            height: 64,
+            width: 76,
+            height: 76,
             color: const Color(0xFF0D132A),
             child: snapshot.data != null
                 ? Image.file(

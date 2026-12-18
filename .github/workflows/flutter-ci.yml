@@ -50,21 +50,21 @@ jobs:
         run: flutter analyze
       - name: Unit tests
         run: flutter test --reporter expanded
-      - name: Build universal release APK
+      - name: Build arm64-v8a release APK only
         run: |
-          flutter build apk --release
-          cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/app-universal-release.apk
-      - name: Build split-per-ABI release APKs
-        run: flutter build apk --release --split-per-abi
-      - name: Verify APK outputs
+          flutter build apk --release --target-platform android-arm64
+          cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/object-lock-ai-arm64-v8a-release.apk
+      - name: Verify arm64 APK output
         run: |
-          test -s build/app/outputs/flutter-apk/app-universal-release.apk
-          test -s build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
-          test -s build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
-          test -s build/app/outputs/flutter-apk/app-x86_64-release.apk
-      - name: Upload universal and ABI APKs
+          test -s build/app/outputs/flutter-apk/object-lock-ai-arm64-v8a-release.apk
+          unzip -l build/app/outputs/flutter-apk/object-lock-ai-arm64-v8a-release.apk | grep -q 'lib/arm64-v8a/'
+          if unzip -l build/app/outputs/flutter-apk/object-lock-ai-arm64-v8a-release.apk | grep -Eq 'lib/(armeabi-v7a|x86_64)/'; then
+            echo "Unexpected non-arm64 native libraries found in APK"
+            exit 1
+          fi
+      - name: Upload arm64-v8a release APK
         uses: actions/upload-artifact@v4
         with:
-          name: object-lock-ai-release-apks
-          path: build/app/outputs/flutter-apk/*.apk
+          name: object-lock-ai-arm64-v8a-release
+          path: build/app/outputs/flutter-apk/object-lock-ai-arm64-v8a-release.apk
           if-no-files-found: error

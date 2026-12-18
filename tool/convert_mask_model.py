@@ -65,11 +65,11 @@ def convert() -> None:
     input_shape = input_tensor.shape.as_list()
     box_shape = box_tensor.shape.as_list()
     score_shape = score_tensor.shape.as_list()
-    if input_shape != INPUT_SHAPE:
+    if input_shape[0] not in (None, 1) or input_shape[1:] != INPUT_SHAPE[1:]:
         raise RuntimeError(f"Unexpected mask input shape: {input_shape}")
-    if box_shape != EXPECTED_BOX_SHAPE:
+    if box_shape[0] not in (None, 1) or box_shape[1:] != EXPECTED_BOX_SHAPE[1:]:
         raise RuntimeError(f"Unexpected bbox output shape: {box_shape}")
-    if score_shape != EXPECTED_SCORE_SHAPE:
+    if score_shape[0] not in (None, 1) or score_shape[1:] != EXPECTED_SCORE_SHAPE[1:]:
         raise RuntimeError(f"Unexpected class output shape: {score_shape}")
 
     converter = tf.compat.v1.lite.TFLiteConverter.from_frozen_graph(

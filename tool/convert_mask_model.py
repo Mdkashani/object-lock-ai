@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Download and convert the owner-authorized frozen-graph mask detector.
+
+The upstream recognition graph and sample identity database are intentionally
+not downloaded. The conversion fails closed if graph tensors or output shapes
+do not match the preprocessing/postprocessing contract.
+"""
+from __future__ import annotations
+
+import hashlib
+import pathlib
+import urllib.request
+
+import tensorflow as tf
+
+MODEL_URL = (
+    "https://raw.githubusercontent.com/leowjs/Masked-Face-Recognition/"
+    "main/face_mask_detection.pb"
+)
+EXPECTED_GIT_BLOB_SHA = "67c2be1a834a04fbf21fd077bfe4722ec1250386"
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+MODEL_DIR = ROOT / "assets" / "models"
+PB_PATH = MODEL_DIR / "face_mask_detection.pb"
+TFLITE_PATH = MODEL_DIR / "face_mask_detection.tflite"
+
+INPUT_NAME = "data_1"
+BOX_OUTPUT_NAME = "loc_branch_concat_1/concat"
+SCORE_OUTPUT_NAME = "cls_branch_concat_1/concat"
+INPUT_SHAPE = [1, 260, 260, 3]
+EXPECTED_BOX_SHAPE = [1, 5972, 4]
+EXPECTED_SCORE_SHAPE = [1, 5972, 2]
+
+
+def git_blob_sha(data: bytes) -> str:
+    header = f"blob {len(data)}\0".encode("ascii")
+    return hashlib.sha1(header + data).hexdigest()
+
+
+def download_model() -> None:
+    MODEL_DIR.mkdir(parents=True, exist_ok=True)
+    if not PB_PATH.exists():
+        request = urllib.request.Request(
+            MODEL_URL, headers={"User-Agent": "ObjectLockAI-model-builder"}
+        )
+        with urllib.request.urlopen(request, timeout=60) as response:
+            data = response.read()
+        if git_blob_sha(data) != EXPECTED_GIT_BLOB_SHA:
+            raise RuntimeError("Upstream mask model Git blob checksum mismatch.")
+        PB_PATH.write_bytes(data)
+    data = PB_PATH.read_bytes()
+    if git_blob_sha(data) != EXPECTED_GIT_BLOB_SHA:
+        raise RuntimeError("Cached mask model Git blob checksum mismatch.")
+
+
+def convert() -> None:
+    graph_def = tf.compat.v1.GraphDef()
+    graph_def.ParseFromString(PB_PATH.read_bytes())
+    graph = tf.Graph()
+    with graph.as_default():
+        tf.import_graph_def(graph_def, name="")
+    input_tensor = graph.get_tensor_by_name(f"{INPUT_NAME}:0")
+    box_tensor = graph.get_tensor_by_name(f"{BOX_OUTPUT_NAME}:0")
+    score_tensor = graph.get_tensor_by_name(f"{SCORE_OUTPUT_NAME}:0")
+
+    input_shape = input_tensor.shape.as_list()
+    box_shape = box_tensor.shape.as_list()
+    score_shape = score_tensor.shape.as_list()
+    if input_shape != INPUT_SHAPE:
+        raise RuntimeError(f"Unexpected mask input shape: {input_shape}")
+    if box_shape != EXPECTED_BOX_SHAPE:
+        raise RuntimeError(f"Unexpected bbox output shape: {box_shape}")
+    if score_shape != EXPECTED_SCORE_SHAPE:
+        raise RuntimeError(f"Unexpected class output shape: {score_shape}")
+
+    converter = tf.compat.v1.lite.TFLiteConverter.from_frozen_graph(
+        str(PB_PATH),
+        [INPUT_NAME],
+        [BOX_OUTPUT_NAME, SCORE_OUTPUT_NAME],
+        input_shapes={INPUT_NAME: INPUT_SHAPE},
+    )
+    converter.allow_custom_ops = False
+    converter.optimizations = []
+    model = converter.convert()
+    if not model.startswith(b"TFL3"):
+        raise RuntimeError("Converted file is not a valid TFLite flatbuffer.")
+    TFLITE_PATH.write_bytes(model)
+
+    interpreter = tf.lite.Interpreter(model_path=str(TFLITE_PATH))
+    interpreter.allocate_tensors()
+    inputs = interpreter.get_input_details()
+    outputs = interpreter.get_output_details()
+    if len(inputs) != 1 or inputs[0]["shape"].tolist() != INPUT_SHAPE:
+        raise RuntimeError(f"Unexpected converted input tensors: {inputs}")
+    output_shapes = [item["shape"].tolist() for item in outputs]
+    if sorted(output_shapes) != sorted([EXPECTED_BOX_SHAPE, EXPECTED_SCORE_SHAPE]):
+        raise RuntimeError(f"Unexpected converted output tensors: {output_shapes}")
+    print(f"Mask model converted: {TFLITE_PATH} ({len(model)} bytes)")
+    print(f"Mask model input: {inputs[0]['name']} {inputs[0]['shape'].tolist()}")
+    for item in outputs:
+        print(f"Mask model output: {item['name']} {item['shape'].tolist()}")
+
+
+if __name__ == "__main__":
+    download_model()
+    convert()

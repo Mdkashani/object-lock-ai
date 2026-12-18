@@ -11,6 +11,7 @@ import hashlib
 import pathlib
 import urllib.request
 
+import numpy as np
 import tensorflow as tf
 
 MODEL_URL = (
@@ -72,6 +73,18 @@ def convert() -> None:
     if len(score_shape) != 3 or score_shape[-1] != 2:
         raise RuntimeError(f"Unexpected class output rank/channel shape: {score_shape}")
 
+    # First execute the frozen graph with a deterministic RGB tensor. This
+    # resolves dynamic detection dimensions and establishes the reference output.
+    sample = np.random.default_rng(20261218).random(INPUT_SHAPE, dtype=np.float32)
+    with tf.compat.v1.Session(graph=graph) as session:
+        reference_boxes, reference_scores = session.run(
+            [box_tensor, score_tensor], feed_dict={input_tensor: sample}
+        )
+    if reference_boxes.shape != tuple(EXPECTED_BOX_SHAPE):
+        raise RuntimeError(f"Unexpected runtime bbox output shape: {reference_boxes.shape}")
+    if reference_scores.shape != tuple(EXPECTED_SCORE_SHAPE):
+        raise RuntimeError(f"Unexpected runtime class output shape: {reference_scores.shape}")
+
     converter = tf.compat.v1.lite.TFLiteConverter.from_frozen_graph(
         str(PB_PATH),
         [INPUT_NAME],
@@ -91,10 +104,20 @@ def convert() -> None:
     outputs = interpreter.get_output_details()
     if len(inputs) != 1 or inputs[0]["shape"].tolist() != INPUT_SHAPE:
         raise RuntimeError(f"Unexpected converted input tensors: {inputs}")
-    output_shapes = [item["shape"].tolist() for item in outputs]
-    if sorted(output_shapes) != sorted([EXPECTED_BOX_SHAPE, EXPECTED_SCORE_SHAPE]):
-        raise RuntimeError(f"Unexpected converted output tensors: {output_shapes}")
-    print(f"Mask model converted: {TFLITE_PATH} ({len(model)} bytes)")
+    output_by_channels = {int(item["shape"][-1]): item for item in outputs}
+    if set(output_by_channels) != {2, 4}:
+        raise RuntimeError(f"Unexpected converted output tensors: {[item['shape'].tolist() for item in outputs]}")
+    if output_by_channels[4]["shape"].tolist() != EXPECTED_BOX_SHAPE:
+        raise RuntimeError(f"Unexpected converted bbox shape: {output_by_channels[4]['shape']}")
+    if output_by_channels[2]["shape"].tolist() != EXPECTED_SCORE_SHAPE:
+        raise RuntimeError(f"Unexpected converted score shape: {output_by_channels[2]['shape']}")
+    interpreter.set_tensor(inputs[0]["index"], sample)
+    interpreter.invoke()
+    actual_boxes = interpreter.get_tensor(output_by_channels[4]["index"])
+    actual_scores = interpreter.get_tensor(output_by_channels[2]["index"])
+    np.testing.assert_allclose(actual_boxes, reference_boxes, rtol=1e-3, atol=1e-4)
+    np.testing.assert_allclose(actual_scores, reference_scores, rtol=1e-3, atol=1e-4)
+    print(f"Mask model converted and parity-checked: {TFLITE_PATH} ({len(model)} bytes)")
     print(f"Mask model input: {inputs[0]['name']} {inputs[0]['shape'].tolist()}")
     for item in outputs:
         print(f"Mask model output: {item['name']} {item['shape'].tolist()}")

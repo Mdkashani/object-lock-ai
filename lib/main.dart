@@ -435,6 +435,11 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     if (pendingFaces != null) await pendingFaces;
     _faceProcessing = null;
     _faceFrameGate.reset();
+    _maskFrameGate.reset();
+    _latestFaceEmbeddings = const [];
+    _faceLandmarks = const [];
+    _maskObservations = const [];
+    _faceIdentityMessage = 'هویت چهره فقط هنگام فعال بودن پیش‌نمایش دوربین بررسی می‌شود.';
   }
 
   Future<void> _processFaceFrame(
@@ -449,6 +454,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         rotation: rotation,
       );
       List<FaceMaskObservation> maskObservations = _maskObservations;
+      String? maskErrorMessage;
       final maskTimestamp = _frameClock.elapsedMilliseconds;
       if (_maskFrameGate.tryStart(maskTimestamp)) {
         try {
@@ -464,6 +470,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
             setState(() {
               _maskObservations = const [];
               _maskMessage = 'تشخیص ماسک در دسترس نیست: $maskError';
+              maskErrorMessage = 'تشخیص ماسک در دسترس نیست: $maskError';
             });
           }
         } finally {
@@ -522,9 +529,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       setState(() {
         _faceLandmarks = faces;
         _maskObservations = maskObservations;
-        _maskMessage = maskObservations.isEmpty
-            ? 'ماسک: مورد قابل تشخیصی در این فریم نیست.'
-            : 'ماسک: ${maskObservations.where((item) => item.status == FaceMaskStatus.mask).length} • بدون ماسک: ${maskObservations.where((item) => item.status == FaceMaskStatus.noMask).length}';
+        _maskMessage = maskErrorMessage ?? (maskObservations.isEmpty
+            ? 'تشخیص ماسک آزمایشی: چهره‌ای در این فریم شناسایی نشد.'
+            : 'تشخیص ماسک آزمایشی • ماسک: ${maskObservations.where((item) => item.status == FaceMaskStatus.mask).length} • بدون ماسک: ${maskObservations.where((item) => item.status == FaceMaskStatus.noMask).length}');
         _latestFaceEmbeddings = embeddings;
         _faceLandmarkMessage = faces.isEmpty
             ? 'No facial landmarks in the current frame.'

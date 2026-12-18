@@ -6,7 +6,7 @@ import 'package:face_detection_tflite/face_detection_tflite_native.dart' as face
 import 'package:flutter_litert/flutter_litert.dart'
     show CameraFrameRotation, prepareCameraFrameFromImage;
 
-/// One face detected in an encoded image and its on-device embedding.
+/// One face detected in a live or encoded image and its on-device embedding.
 ///
 /// The embedding is biometric data. Keep it in memory only unless the user
 /// explicitly enables an enrollment workflow with protected local storage.
@@ -29,8 +29,9 @@ class FaceEmbeddingObservation {
 
 /// Isolated adapter for on-device face embedding extraction.
 ///
-/// This module intentionally does not persist embeddings, assign names, or
-/// claim an identity. Callers must supply an explicit matching threshold that
+/// This module extracts embeddings but does not persist them or assign names.
+/// The application-level identity repository is a separate consent-gated
+/// component. Callers must supply an explicit matching threshold that
 /// has been calibrated for their own camera, population, and operating
 /// conditions. The upstream LFW threshold is not a validated masked-face
 /// threshold.
@@ -49,9 +50,9 @@ class FaceEmbeddingEngine {
 
   /// Detects all faces in [encodedImage] and extracts one embedding per face.
   ///
-  /// Input must be an encoded JPEG/PNG image. CameraImage YUV frames must be
-  /// converted to an encoded image by the caller; this adapter deliberately
-  /// does not add a second camera-frame conversion path to the live pipeline.
+  /// Input must be an encoded JPEG/PNG image. For live camera frames, use
+  /// [extractFromCameraImage], which shares one rotation-corrected matrix
+  /// between face detection and embedding extraction.
   Future<List<FaceEmbeddingObservation>> extractFromEncodedImage(
     Uint8List encodedImage,
   ) async {

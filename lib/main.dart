@@ -1768,10 +1768,14 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                 child: Padding(
                   padding: const EdgeInsets.only(bottom: 10),
                   child: _glassPanel(
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxHeight: MediaQuery.sizeOf(context).height * 0.62,
+                      ),
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
                         children: [
                           Row(children: [
                             Expanded(child: Text(
@@ -1950,7 +1954,8 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                                 style: const TextStyle(fontSize: 10, color: Colors.white60),
                               ),
                             ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                     radius: BorderRadius.circular(26),

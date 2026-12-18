@@ -131,21 +131,29 @@ class FaceIdentityRepository {
   static const String _storageKey = 'object_lock_ai.face_identities.v1';
 
   final SecureStringStore _storage;
+  List<FaceIdentityRecord>? _cachedRecords;
 
   Future<List<FaceIdentityRecord>> list() async {
+    final cached = _cachedRecords;
+    if (cached != null) return cached;
+
     final raw = await _storage.read(_storageKey);
-    if (raw == null || raw.isEmpty) return const [];
+    if (raw == null || raw.isEmpty) {
+      _cachedRecords = const [];
+      return _cachedRecords!;
+    }
 
     final decoded = jsonDecode(raw);
     if (decoded is! List) {
       throw const FormatException('Stored face identity collection is invalid.');
     }
-    return List.unmodifiable(decoded.map((item) {
+    _cachedRecords = List.unmodifiable(decoded.map((item) {
       if (item is! Map) {
         throw const FormatException('Stored face identity entry is invalid.');
       }
       return FaceIdentityRecord.fromJson(Map<String, Object?>.from(item));
     }));
+    return _cachedRecords!;
   }
 
   Future<void> enroll({
@@ -188,12 +196,16 @@ class FaceIdentityRepository {
     records.removeWhere((record) => record.id == id);
     if (records.isEmpty) {
       await _storage.delete(_storageKey);
+      _cachedRecords = const [];
     } else {
       await _write(records);
     }
   }
 
-  Future<void> clear() => _storage.delete(_storageKey);
+  Future<void> clear() async {
+    await _storage.delete(_storageKey);
+    _cachedRecords = const [];
+  }
 
   Future<List<FaceIdentityMatch>> findMatches(
     Float32List embedding, {
@@ -230,5 +242,6 @@ class FaceIdentityRepository {
   Future<void> _write(List<FaceIdentityRecord> records) async {
     final encoded = jsonEncode(records.map((record) => record.toJson()).toList());
     await _storage.write(_storageKey, encoded);
+    _cachedRecords = List.unmodifiable(records);
   }
 }

@@ -49,6 +49,10 @@ class ObjectLockApp extends StatelessWidget {
           scaffoldBackgroundColor: const Color(0xFF090B20),
           useMaterial3: true,
         ),
+        builder: (context, child) => Directionality(
+          textDirection: TextDirection.rtl,
+          child: child ?? const SizedBox.shrink(),
+        ),
         home: const CameraHomeScreen(),
       );
 }
@@ -105,6 +109,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   List<FaceEmbeddingObservation> _latestFaceEmbeddings = const [];
   int _detectionGeneration = 0;
   int _lastMotionUiUpdateMs = -1;
+  bool _showDiagnostics = false;
 
   CameraController? _cameraController;
   List<CameraDescription> _cameras = [];
@@ -1305,7 +1310,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text('Camera settings', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+              const Text('تنظیمات دوربین', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
               const SizedBox(height: 18),
               Row(children: [
                 const Icon(Icons.zoom_in), const SizedBox(width: 12),
@@ -1319,13 +1324,13 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
               ]),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Torch / flash'), value: _flashEnabled,
+                title: const Text('چراغ‌قوه / فلاش'), value: _flashEnabled,
                 onChanged: (value) async { await _toggleFlash(); setSheetState(() {}); },
               ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Automatically record separate audio'),
-                subtitle: const Text('Save a matching M4A file. Applies to the next recording.'),
+                title: const Text('ضبط خودکار صدای جداگانه'),
+                subtitle: const Text('فایل صوتی M4A هم‌زمان ذخیره می‌شود؛ این گزینه از ضبط بعدی اعمال می‌شود.'),
                 value: _automaticAudioRecording,
                 onChanged: (_isVideoRecording || _isVideoBusy) ? null : (value) async {
                   await _setAutomaticAudioRecording(value);
@@ -1384,11 +1389,11 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text('Share recording', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+              const Text('اشتراک‌گذاری ضبط', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
               if (_lastVideoPath != null)
                 ListTile(
                   leading: const Icon(Icons.videocam_outlined),
-                  title: const Text('Video only (silent)'),
+                  title: const Text('فقط ویدئو (بدون صدا)'),
                   onTap: () {
                     Navigator.pop(sheetContext);
                     unawaited(_shareRecording(includeVideo: true, includeAudio: false));
@@ -1397,7 +1402,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
               if (_lastAudioPath != null)
                 ListTile(
                   leading: const Icon(Icons.graphic_eq),
-                  title: const Text('Audio only (M4A)'),
+                  title: const Text('فقط صدا (M4A)'),
                   onTap: () {
                     Navigator.pop(sheetContext);
                     unawaited(_shareRecording(includeVideo: false, includeAudio: true));
@@ -1406,7 +1411,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
               if (_lastVideoPath != null && _lastAudioPath != null)
                 ListTile(
                   leading: const Icon(Icons.attach_file),
-                  title: const Text('Both files together'),
+                  title: const Text('هر دو فایل با هم'),
                   onTap: () {
                     Navigator.pop(sheetContext);
                     unawaited(_shareRecording(includeVideo: true, includeAudio: true));
@@ -1516,12 +1521,12 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     final isInitializing =
         _cameraState.status == CameraSessionStatus.initializing;
     final title = switch (_cameraState.status) {
-      CameraSessionStatus.idle => 'Camera is paused',
-      CameraSessionStatus.initializing => 'Starting camera…',
-      CameraSessionStatus.permissionDenied => 'Camera permission required',
-      CameraSessionStatus.unavailable => 'Camera unavailable',
-      CameraSessionStatus.error => 'Camera could not start',
-      CameraSessionStatus.ready => 'Camera ready',
+      CameraSessionStatus.idle => 'دوربین متوقف است',
+      CameraSessionStatus.initializing => 'در حال راه‌اندازی دوربین…',
+      CameraSessionStatus.permissionDenied => 'مجوز دوربین لازم است',
+      CameraSessionStatus.unavailable => 'دوربین در دسترس نیست',
+      CameraSessionStatus.error => 'راه‌اندازی دوربین ناموفق بود',
+      CameraSessionStatus.ready => 'دوربین آماده است',
     };
 
     return LayoutBuilder(
@@ -1579,7 +1584,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                     TextButton.icon(
                       onPressed: () => unawaited(_initializeCamera()),
                       icon: const Icon(Icons.refresh, size: 16),
-                      label: const Text('Retry'),
+                      label: const Text('تلاش دوباره'),
                       style: TextButton.styleFrom(
                         visualDensity: VisualDensity.compact,
                         padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -1590,7 +1595,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                     FilledButton.icon(
                       onPressed: () => unawaited(_initializeCamera()),
                       icon: const Icon(Icons.refresh),
-                      label: const Text('Retry camera'),
+                      label: const Text('راه‌اندازی دوباره دوربین'),
                     ),
                 ],
               ],
@@ -1706,24 +1711,24 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                         ),
                         const SizedBox(width: 10),
                         _glassIconButton(
-                          icon: Icons.cameraswitch, tooltip: 'Switch camera',
+                          icon: Icons.cameraswitch, tooltip: 'تعویض دوربین',
                           onPressed: _cameras.length > 1 && _cameraState.isReady && !_isVideoRecording ? _switchCamera : null,
                         ),
                         const SizedBox(width: 8),
                         _glassIconButton(
-                          icon: Icons.settings, tooltip: 'Camera settings',
+                          icon: Icons.settings, tooltip: 'تنظیمات دوربین',
                           onPressed: _cameraState.isReady ? _showCameraSettings : null,
                         ),
                         const SizedBox(width: 8),
                         _glassIconButton(
                           icon: Icons.video_library_outlined,
-                          tooltip: 'Recording gallery',
+                          tooltip: 'گالری ضبط‌ها',
                           onPressed: _openRecordingGallery,
                         ),
                         const SizedBox(width: 8),
                         _glassIconButton(
                           icon: Icons.face_6_outlined,
-                          tooltip: 'Manage enrolled identities',
+                          tooltip: 'مدیریت هویت‌های ثبت‌شده',
                           onPressed: _openIdentityManagement,
                         ),
                       ],
@@ -1740,7 +1745,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                   child: Row(mainAxisSize: MainAxisSize.min, children: [
                     Icon(Icons.circle, size: 8, color: _cameraState.isReady ? Colors.greenAccent : Colors.orangeAccent),
                     const SizedBox(width: 7),
-                    Text(_cameraState.isReady ? 'LIVE' : 'CAMERA ${_cameraState.status.name.toUpperCase()}',
+                    Text(_cameraState.isReady ? 'زنده' : 'وضعیت دوربین: ${_cameraState.status.name}',
                         style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
                   ]),
                 ),
@@ -1761,10 +1766,16 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                         children: [
                           Row(children: [
                             Expanded(child: Text(
-                              _detectionMessage ?? 'Object detection is initializing.',
+                              _detectionMessage ?? 'راه‌اندازی تشخیص سوژه…',
                               maxLines: 1, overflow: TextOverflow.ellipsis,
                               style: const TextStyle(fontSize: 11, color: Colors.white70),
                             )),
+                            IconButton(
+                              tooltip: _showDiagnostics ? 'پنهان‌کردن وضعیت تحلیل' : 'نمایش وضعیت تحلیل',
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () => setState(() => _showDiagnostics = !_showDiagnostics),
+                              icon: Icon(_showDiagnostics ? Icons.expand_less : Icons.tune, size: 18, color: const Color(0xFF20C6C1)),
+                            ),
                             if (_selectedTargetBox != null || _multiTargetSelection.activeTrackId != null)
                               IconButton(
                                 tooltip: 'نام‌گذاری سوژه',
@@ -1808,6 +1819,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                                 ],
                               ),
                             ),
+                          if (_showDiagnostics) ...[
                           Padding(
                             padding: const EdgeInsets.only(top: 3, bottom: 8),
                             child: Align(
@@ -1859,27 +1871,28 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                               ),
                             ],
                           ),
+                          ],
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                             children: [
                               _glassIconButton(
                                 icon: _flashEnabled ? Icons.flash_on : Icons.flash_off,
-                                tooltip: _flashEnabled ? 'Turn flash off' : 'Turn flash on',
+                                tooltip: _flashEnabled ? 'خاموش‌کردن فلاش' : 'روشن‌کردن فلاش',
                                 onPressed: _cameraState.isReady ? _toggleFlash : null,
                                 color: _flashEnabled ? const Color(0xFFE5B982) : null,
                               ),
                               _glassIconButton(
-                                icon: Icons.zoom_out, tooltip: 'Zoom out',
+                                icon: Icons.zoom_out, tooltip: 'کاهش بزرگ‌نمایی',
                                 onPressed: _zoomLevel > _minZoomLevel ? () => _stepZoom(-0.5) : null,
                               ),
                               _glassIconButton(
                                 icon: _isVideoRecording ? Icons.stop : Icons.fiber_manual_record,
-                                tooltip: _isVideoRecording ? 'Stop video' : 'Start video',
+                                tooltip: _isVideoRecording ? 'توقف ضبط ویدئو' : 'شروع ضبط ویدئو',
                                 onPressed: _isVideoBusy || !_cameraState.isReady ? null : (_isVideoRecording ? _stopVideoRecording : _startVideoRecording),
                                 color: Colors.redAccent, prominent: true,
                               ),
                               _glassIconButton(
-                                icon: Icons.zoom_in, tooltip: 'Zoom in',
+                                icon: Icons.zoom_in, tooltip: 'افزایش بزرگ‌نمایی',
                                 onPressed: _zoomLevel < _maxZoomLevel ? () => _stepZoom(0.5) : null,
                               ),
                             ],
@@ -1891,7 +1904,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                               child: OutlinedButton.icon(
                                 onPressed: _showShareOptions,
                                 icon: const Icon(Icons.share_outlined, size: 18),
-                                label: const Text('Share saved recording'),
+                                label: const Text('اشتراک‌گذاری ضبط ذخیره‌شده'),
                                 style: OutlinedButton.styleFrom(
                                   foregroundColor: Colors.white,
                                   side: BorderSide(color: Colors.white.withValues(alpha: 0.24)),
@@ -1921,10 +1934,10 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                               padding: const EdgeInsets.only(top: 4),
                               child: Text(
                                 _lastVideoPath != null && _lastAudioPath != null
-                                    ? 'Silent video + separate M4A saved'
+                                    ? 'ویدئوی بی‌صدا و فایل صوتی جداگانه ذخیره شدند'
                                     : _lastVideoPath != null
-                                        ? 'Silent video saved'
-                                        : 'Separate M4A audio saved',
+                                        ? 'ویدئوی بی‌صدا ذخیره شد'
+                                        : 'فایل صوتی M4A جداگانه ذخیره شد',
                                 style: const TextStyle(fontSize: 10, color: Colors.white60),
                               ),
                             ),

@@ -1,5 +1,7 @@
 import 'dart:ui' show Size;
 
+import 'package:flutter/material.dart' show Directionality, Scaffold, TextDirection;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:object_lock_ai/main.dart';
 

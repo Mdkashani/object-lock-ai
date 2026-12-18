@@ -72,6 +72,33 @@ void main() {
       expect(entries, isEmpty);
     });
 
+
+    test('rejects sidecar paths outside the archive and zero-byte media', () async {
+      final videos = Directory('${root.path}/videos');
+      final audios = Directory('${root.path}/audio');
+      await videos.create();
+      await audios.create();
+      final outside = File('${root.parent.path}/outside-secret.mp4');
+      final emptyVideo = File('${videos.path}/empty.mp4');
+      await outside.writeAsBytes([9, 9, 9]);
+      await emptyVideo.writeAsBytes([]);
+      await File('${root.path}/unsafe.json').writeAsString(jsonEncode({
+        'recordingId': 'unsafe',
+        'videoFile': outside.path,
+        'audioFile': null,
+      }));
+      await File('${root.path}/empty.json').writeAsString(jsonEncode({
+        'recordingId': 'empty',
+        'videoFile': emptyVideo.path,
+        'audioFile': null,
+      }));
+
+      final entries = await const RecordingArchiveRepository().list(root.path);
+
+      expect(entries, isEmpty);
+      await outside.delete();
+    });
+
     test('returns an empty archive when the root directory is absent', () async {
       final missing = Directory('${root.path}/missing');
 

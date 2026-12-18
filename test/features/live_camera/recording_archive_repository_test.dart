@@ -147,6 +147,28 @@ void main() {
       expect(await sidecar.exists(), isFalse);
     });
 
+    test('rejects a sidecar that points to another recording media', () async {
+      final videos = Directory('${root.path}/videos');
+      final audios = Directory('${root.path}/audio');
+      await videos.create();
+      await audios.create();
+      final otherVideo = File('${videos.path}/other-recording.mp4');
+      final otherAudio = File('${audios.path}/other-recording.m4a');
+      await otherVideo.writeAsBytes([1, 2, 3]);
+      await otherAudio.writeAsBytes([4, 5, 6]);
+      await File('${root.path}/forged.json').writeAsString(jsonEncode({
+        'recordingId': 'forged',
+        'videoFile': otherVideo.path,
+        'audioFile': otherAudio.path,
+      }));
+
+      final entries = await const RecordingArchiveRepository().list(root.path);
+
+      expect(entries, isEmpty);
+      expect(await otherVideo.exists(), isTrue);
+      expect(await otherAudio.exists(), isTrue);
+    });
+
     test('returns an empty archive when the root directory is absent', () async {
       final missing = Directory('${root.path}/missing');
 

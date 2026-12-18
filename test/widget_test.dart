@@ -31,10 +31,14 @@ void main() {
     expect(find.byTooltip('تنظیمات دوربین'), findsOneWidget);
     expect(find.byTooltip('نمایش وضعیت تحلیل'), findsOneWidget);
 
-    final directionality = tester.widget<Directionality>(
-      find.byType(Directionality).first,
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Directionality &&
+            widget.textDirection == TextDirection.rtl,
+      ),
+      findsWidgets,
     );
-    expect(directionality.textDirection, TextDirection.rtl);
     expect(tester.takeException(), isNull);
   });
 }

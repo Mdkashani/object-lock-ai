@@ -1,7 +1,10 @@
 import 'dart:typed_data';
 import 'dart:ui';
 
+import 'package:camera/camera.dart';
 import 'package:face_detection_tflite/face_detection_tflite.dart' as face;
+import 'package:flutter_litert/flutter_litert.dart'
+    show CameraFrameRotation, cameraFrameToBgrMat, prepareCameraFrameFromImage;
 
 /// One face detected in an encoded image and its on-device embedding.
 ///
@@ -11,10 +14,14 @@ class FaceEmbeddingObservation {
   const FaceEmbeddingObservation({
     required this.bounds,
     required this.embedding,
+    required this.trackingId,
   });
 
   /// Pixel-space bounds in the decoded source image.
   final Rect bounds;
+
+  /// Geometric ID from the embedding detector; not a persistent identity.
+  final int? trackingId;
 
   /// L2-normalized 256-dimensional vector from Intel face-reidentification-0095.
   final Float32List embedding;
@@ -36,6 +43,7 @@ class FaceEmbeddingEngine {
     if (_detector != null) return;
     _detector = await face.FaceDetector.create(
       model: face.FaceDetectionModel.backCamera,
+      enableTracking: true,
     );
   }
 
@@ -71,9 +79,70 @@ class FaceEmbeddingEngine {
       observations.add(FaceEmbeddingObservation(
         bounds: _rectFromBoundingBox(detectedFace.boundingBox),
         embedding: embedding,
+        trackingId: detectedFace.trackingId,
       ));
     }
     return List.unmodifiable(observations);
+  }
+
+  /// Detects and embeds faces from the live YUV camera frame.
+  ///
+  /// The same prepared, rotation-corrected BGR matrix is used for detection
+  /// and embedding, so face coordinates cannot drift between two differently
+  /// converted images. The matrix is always released after inference.
+  Future<List<FaceEmbeddingObservation>> extractFromCameraImage(
+    CameraImage image, {
+    required CameraFrameRotation? rotation,
+    int maxDimension = 640,
+  }) async {
+    if (maxDimension < 128) {
+      throw ArgumentError.value(
+        maxDimension,
+        'maxDimension',
+        'Must be at least 128 pixels for face embedding.',
+      );
+    }
+    final detector = _detector;
+    if (detector == null) {
+      throw StateError('FaceEmbeddingEngine.initialize() must be called first.');
+    }
+
+    final cameraFrame = prepareCameraFrameFromImage(
+      image,
+      rotation: rotation,
+    );
+    if (cameraFrame == null) return const [];
+
+    final mat = cameraFrameToBgrMat(
+      cameraFrame,
+      maxDim: maxDimension,
+    );
+    try {
+      // Standard mode supplies the eye landmarks required by the alignment
+      // stage used by the embedding model.
+      final faces = await detector.detectFacesFromMat(
+        mat,
+        mode: face.FaceDetectionMode.standard,
+      );
+      final observations = <FaceEmbeddingObservation>[];
+      for (final detectedFace in faces) {
+        final embedding = await detector.getFaceEmbeddingFromMat(
+          detectedFace,
+          mat,
+        );
+        if (!isValidEmbedding(embedding)) {
+          throw StateError('The face model returned an invalid embedding.');
+        }
+        observations.add(FaceEmbeddingObservation(
+          bounds: _rectFromBoundingBox(detectedFace.boundingBox),
+          embedding: embedding,
+          trackingId: detectedFace.trackingId,
+        ));
+      }
+      return List.unmodifiable(observations);
+    } finally {
+      mat.dispose();
+    }
   }
 
   /// Converts all four corners to an axis-aligned rectangle in source pixels.
@@ -82,14 +151,14 @@ class FaceEmbeddingEngine {
     if (corners.isEmpty) {
       throw StateError('The face model returned an empty bounding box.');
     }
+    if (corners.any((point) => !point.x.isFinite || !point.y.isFinite)) {
+      throw StateError('The face model returned non-finite face bounds.');
+    }
     var left = corners.first.x;
     var top = corners.first.y;
     var right = left;
     var bottom = top;
     for (final point in corners.skip(1)) {
-      if (!point.x.isFinite || !point.y.isFinite) {
-        throw StateError('The face model returned non-finite face bounds.');
-      }
       if (point.x < left) left = point.x;
       if (point.x > right) right = point.x;
       if (point.y < top) top = point.y;

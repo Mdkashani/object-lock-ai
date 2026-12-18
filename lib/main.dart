@@ -532,6 +532,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                   controller: nameController,
                   autofocus: true,
                   maxLength: 40,
+                  onChanged: (_) => setDialogState(() {}),
                   decoration: const InputDecoration(
                     labelText: 'نام فرد',
                     hintText: 'نامی برای شناسایی محلی',

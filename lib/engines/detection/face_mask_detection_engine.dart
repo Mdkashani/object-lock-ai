@@ -1,3 +1,4 @@
+import 'dart:ui';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:camera/camera.dart';
@@ -63,9 +64,9 @@ class FaceMaskDetectionEngine {
     final output=Float32List(inputWidth*inputHeight*3);
     var out=0;
     for(var oy=0;oy<inputHeight;oy++) {
-      final ry=math.min(rh-1,(oy*rh/inputHeight).floor());
+      final ry=math.min(rh-1,(oy*rh/inputHeight).floor()).toInt();
       for(var ox=0;ox<inputWidth;ox++) {
-        final rx=math.min(rw-1,(ox*rw/inputWidth).floor());
+        final rx=math.min(rw-1,(ox*rw/inputWidth).floor()).toInt();
         late final int sx,sy;
         switch(rotation) {
           case CameraFrameRotation.cw90: sx=ry; sy=h-1-rx;
@@ -77,11 +78,11 @@ class FaceMaskDetectionEngine {
         final ux=sx~/2,uy=sy~/2;
         final ui=uy*up.bytesPerRow+ux*(up.bytesPerPixel??1);
         final vi=uy*vp.bytesPerRow+ux*(vp.bytesPerPixel??1);
-        final y=math.max(0,yp.bytes[yi]-16),u=up.bytes[ui]-128,v=vp.bytes[vi]-128;
+        final y=math.max(0,yp.bytes[yi]-16).toDouble(),u=(up.bytes[ui]-128).toDouble(),v=(vp.bytes[vi]-128).toDouble();
         final lum=1.164*y;
-        output[out++]=(lum+1.596*v).clamp(0,255)/255;
-        output[out++]=(lum-0.392*u-0.813*v).clamp(0,255)/255;
-        output[out++]=(lum+2.017*u).clamp(0,255)/255;
+        output[out++]=(lum+1.596*v).clamp(0,255).toDouble()/255;
+        output[out++]=(lum-0.392*u-0.813*v).clamp(0,255).toDouble()/255;
+        output[out++]=(lum+2.017*u).clamp(0,255).toDouble()/255;
       }
     }
     return output;
@@ -99,7 +100,7 @@ class FaceMaskDetectionEngine {
     for(var i=0;i<anchorCount;i++) {
       final s0=scores[i*2],s1=scores[i*2+1];
       if(!s0.isFinite||!s1.isFinite) continue;
-      final confidence=math.max(s0,s1);
+      final confidence=math.max(s0,s1).toDouble();
       if(confidence<=confidenceThreshold) continue;
       final a=_anchors[i],o=i*4;
       final dx=boxes[o]*0.1,dy=boxes[o+1]*0.1,dw=boxes[o+2]*0.2,dh=boxes[o+3]*0.2;
@@ -131,7 +132,7 @@ class FaceMaskDetectionEngine {
       ];
       final xs=p.map((v)=>v.dx),ys=p.map((v)=>v.dy);
       return FaceMaskObservation(
-        bounds:Rect.fromLTRB(xs.reduce(math.min).clamp(0,originalWidth).toDouble(),ys.reduce(math.min).clamp(0,originalHeight).toDouble(),xs.reduce(math.max).clamp(0,originalWidth).toDouble(),ys.reduce(math.max).clamp(0,originalHeight).toDouble()),
+        bounds:Rect.fromLTRB(xs.reduce((a,b)=>math.min(a,b).toDouble()).clamp(0,originalWidth).toDouble(),ys.reduce((a,b)=>math.min(a,b).toDouble()).clamp(0,originalHeight).toDouble(),xs.reduce((a,b)=>math.max(a,b).toDouble()).clamp(0,originalWidth).toDouble(),ys.reduce((a,b)=>math.max(a,b).toDouble()).clamp(0,originalHeight).toDouble()),
         status:item.status,confidence:item.confidence);
     }));
   }

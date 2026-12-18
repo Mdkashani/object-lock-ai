@@ -57,7 +57,7 @@ void main() {
       expect(restored, hasLength(1));
       expect(restored.single.id, 'person-1');
       expect(restored.single.name, 'Mostafa');
-      expect(restored.single.embedding, embedding);
+      expect(restored.single.embedding, orderedEquals(embedding));
       expect(restored.single.modelVersion, FaceIdentityRepository.currentModelVersion);
     });
 

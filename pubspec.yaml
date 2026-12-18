@@ -34,3 +34,4 @@ flutter:
   assets:
     - assets/object_detection/models/
     - assets/face_detection_tflite/models/
+    - assets/models/

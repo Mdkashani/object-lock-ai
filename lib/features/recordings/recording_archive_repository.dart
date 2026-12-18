@@ -56,8 +56,9 @@ class RecordingArchiveRepository {
           '$rootPath/videos/$id.mp4';
       final audioPath = (metadata['audioFile'] as String?) ??
           '$rootPath/audio/$id.m4a';
-      final videoExists = await File(videoPath).exists();
-      final audioExists = await File(audioPath).exists();
+      // Treat sidecar paths as untrusted; never expose files outside the archive.
+      final videoExists = await _isNonEmptyFileWithin(rootPath, videoPath, 'videos');
+      final audioExists = await _isNonEmptyFileWithin(rootPath, audioPath, 'audio');
       if (!videoExists && !audioExists) continue;
 
       final timestamp = metadata['videoStartedAt'] as String?;
@@ -83,5 +84,24 @@ class RecordingArchiveRepository {
       return bTime.compareTo(aTime);
     });
     return entries;
+  }
+
+  Future<bool> _isNonEmptyFileWithin(
+    String rootPath,
+    String candidatePath,
+    String mediaDirectory,
+  ) async {
+    try {
+      final root = await Directory(rootPath).resolveSymbolicLinks();
+      final mediaRoot = await Directory(
+        '$root${Platform.pathSeparator}$mediaDirectory',
+      ).resolveSymbolicLinks();
+      final candidate = File(candidatePath);
+      if (!await candidate.exists() || await candidate.length() <= 0) return false;
+      final resolved = await candidate.resolveSymbolicLinks();
+      return resolved.startsWith('$mediaRoot${Platform.pathSeparator}');
+    } on FileSystemException {
+      return false;
+    }
   }
 }

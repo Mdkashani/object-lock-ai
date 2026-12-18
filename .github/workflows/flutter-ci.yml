@@ -23,6 +23,14 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Set up Python for mask model conversion
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install pinned TensorFlow converter
+        run: python -m pip install --disable-pip-version-check tensorflow-cpu==2.15.1
+      - name: Convert and validate owner-authorized mask model
+        run: python tool/convert_mask_model.py
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:

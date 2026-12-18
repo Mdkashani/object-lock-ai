@@ -466,13 +466,8 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
             rotation: rotation,
           );
         } catch (maskError) {
-          if (mounted && generation == _detectionGeneration && identical(controller, _cameraController)) {
-            setState(() {
-              _maskObservations = const [];
-              _maskMessage = 'تشخیص ماسک در دسترس نیست: $maskError';
-              maskErrorMessage = 'تشخیص ماسک در دسترس نیست: $maskError';
-            });
-          }
+          maskObservations = const [];
+          maskErrorMessage = 'تشخیص ماسک در دسترس نیست: $maskError';
         } finally {
           _maskFrameGate.complete();
         }

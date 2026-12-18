@@ -62,9 +62,8 @@ activity_destination.parent.mkdir(parents=True, exist_ok=True)
 activity_destination.write_text(activity_source.read_text(encoding="utf-8"), encoding="utf-8")
 
 
-# flutter_secure_storage 11.x requires Android API 23 or newer.
-# Flutter's generated Gradle scaffold delegates this to flutter.minSdkVersion;
-# pin the app's minimum explicitly so CI and local builds agree.
+# flutter_secure_storage 11.x requires API 23+, and flutter_litert 4.5.x
+# requires API 24+. Pin the app's minimum to the stricter dependency requirement.
 gradle_kts = Path("android/app/build.gradle.kts")
 gradle_groovy = Path("android/app/build.gradle")
 gradle_file = gradle_kts if gradle_kts.exists() else gradle_groovy
@@ -75,14 +74,14 @@ gradle_content = gradle_file.read_text(encoding="utf-8")
 if gradle_file.suffix == ".kts":
     updated, replacements = re.subn(
         r"minSdk\s*=\s*flutter\.minSdkVersion",
-        "minSdk = 23",
+        "minSdk = 24",
         gradle_content,
         count=1,
     )
 else:
     updated, replacements = re.subn(
         r"minSdkVersion\s+flutter\.minSdkVersion",
-        "minSdkVersion 23",
+        "minSdkVersion 24",
         gradle_content,
         count=1,
     )

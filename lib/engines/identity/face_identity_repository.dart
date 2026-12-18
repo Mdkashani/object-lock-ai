@@ -191,6 +191,17 @@ class FaceIdentityRepository {
     await _write(records);
   }
 
+  Future<void> rename(String id, String name) async {
+    final normalizedName = name.trim();
+    if (normalizedName.isEmpty) throw ArgumentError.value(name, 'name', 'Display name must not be empty.');
+    final records = (await list()).toList();
+    final index = records.indexWhere((record) => record.id == id);
+    if (index < 0) throw StateError('Identity not found.');
+    final current = records[index];
+    records[index] = FaceIdentityRecord(id: current.id, name: normalizedName, embedding: current.embedding, modelVersion: current.modelVersion, createdAt: current.createdAt);
+    await _write(records);
+  }
+
   Future<void> delete(String id) async {
     final records = (await list()).toList();
     records.removeWhere((record) => record.id == id);

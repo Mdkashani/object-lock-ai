@@ -24,9 +24,11 @@ void main() {
     expect(find.text('Start recording'), findsNothing);
     expect(find.text('Stop recording'), findsNothing);
     expect(find.text('Microphone recording is off'), findsNothing);
-    expect(find.byTooltip('Start video'), findsOneWidget);
+    expect(find.byTooltip('شروع ضبط ویدئو'), findsOneWidget);
     expect(find.byTooltip('Stop video'), findsNothing);
-    expect(find.byTooltip('Camera settings'), findsOneWidget);
+    expect(find.byTooltip('تنظیمات دوربین'), findsOneWidget);
+    expect(find.byTooltip('نمایش وضعیت تحلیل'), findsOneWidget);
+    expect(Directionality.of(tester.element(find.byType(Scaffold))), TextDirection.rtl);
     expect(tester.takeException(), isNull);
   });
 }

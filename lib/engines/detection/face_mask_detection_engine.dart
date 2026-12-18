@@ -30,7 +30,7 @@ class FaceMaskDetectionEngine {
     final inputShape = interpreter.getInputTensor(0).shape;
     if (inputShape.toString() != '[1, 260, 260, 3]') {
       interpreter.close();
-      throw StateError('Unexpected mask input shape: ' + inputShape.toString());
+      throw StateError('Unexpected mask input shape: $inputShape');
     }
     final outputs = interpreter.getOutputTensors();
     for (var i=0; i<outputs.length; i++) {
@@ -40,7 +40,7 @@ class FaceMaskDetectionEngine {
     }
     if (_boxesIndex == null || _scoresIndex == null) {
       interpreter.close();
-      throw StateError('Unexpected mask output shapes: ' + outputs.map((t)=>t.shape.toString()).join(','));
+      throw StateError('Unexpected mask output shapes: ${outputs.map((t) => t.shape.toString()).join(',')}');
     }
     try {
       _isolateInterpreter = await IsolateInterpreter.create(
@@ -218,12 +218,23 @@ class FaceMaskDetectionEngine {
       final widths=<double>[],heights=<double>[];
       for(final scale in scales) {widths.add(scale*math.sqrt(anchorRatios.first));heights.add(scale/math.sqrt(anchorRatios.first));}
       for(final ratio in anchorRatios.skip(1)) {widths.add(scales.first*math.sqrt(ratio));heights.add(scales.first/math.sqrt(ratio));}
-      for(var y=0;y<f[1];y++) for(var x=0;x<f[0];x++) {
-        final cx=(x+0.5)/f[0],cy=(y+0.5)/f[1];
-        for(var a=0;a<widths.length;a++) out.add(Float32List.fromList([cx-widths[a]/2,cy-heights[a]/2,cx+widths[a]/2,cy+heights[a]/2]));
+      for (var y = 0; y < f[1]; y++) {
+        for (var x = 0; x < f[0]; x++) {
+          final cx = (x + 0.5) / f[0], cy = (y + 0.5) / f[1];
+          for (var a = 0; a < widths.length; a++) {
+            out.add(Float32List.fromList([
+              cx - widths[a] / 2,
+              cy - heights[a] / 2,
+              cx + widths[a] / 2,
+              cy + heights[a] / 2,
+            ]));
+          }
+        }
       }
     }
-    if(out.length!=anchorCount) throw StateError('Unexpected generated mask anchor count: '+out.length.toString());
+    if (out.length != anchorCount) {
+      throw StateError('Unexpected generated mask anchor count: ${out.length}');
+    }
     return out;
   }
   static int get generatedAnchorCount=>_anchors.length;

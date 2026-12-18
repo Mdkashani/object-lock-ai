@@ -99,6 +99,54 @@ void main() {
       await outside.delete();
     });
 
+    test('reports media sizes and duration from sidecar timestamps', () async {
+      final videos = Directory('${root.path}/videos');
+      final audios = Directory('${root.path}/audio');
+      await videos.create();
+      await audios.create();
+      final video = File('${videos.path}/clip-meta.mp4');
+      final audio = File('${audios.path}/clip-meta.m4a');
+      await video.writeAsBytes([1, 2, 3, 4, 5]);
+      await audio.writeAsBytes([6, 7, 8]);
+      await File('${root.path}/clip-meta.json').writeAsString(jsonEncode({
+        'recordingId': 'clip-meta',
+        'videoFile': video.path,
+        'audioFile': audio.path,
+        'videoStartedAt': '2026-12-15T08:00:00.000Z',
+        'videoStoppedAt': '2026-12-15T08:01:30.000Z',
+      }));
+
+      final entry = (await const RecordingArchiveRepository().list(root.path)).single;
+
+      expect(entry.videoSizeBytes, 5);
+      expect(entry.audioSizeBytes, 3);
+      expect(entry.duration, const Duration(seconds: 90));
+    });
+
+    test('deletes only the selected archive entry and its media', () async {
+      final videos = Directory('${root.path}/videos');
+      final audios = Directory('${root.path}/audio');
+      await videos.create();
+      await audios.create();
+      final video = File('${videos.path}/clip-delete.mp4');
+      final audio = File('${audios.path}/clip-delete.m4a');
+      final sidecar = File('${root.path}/clip-delete.json');
+      await video.writeAsBytes([1, 2, 3]);
+      await audio.writeAsBytes([4, 5, 6]);
+      await sidecar.writeAsString(jsonEncode({
+        'recordingId': 'clip-delete',
+        'videoFile': video.path,
+        'audioFile': audio.path,
+      }));
+      final entry = (await const RecordingArchiveRepository().list(root.path)).single;
+
+      await const RecordingArchiveRepository().delete(root.path, entry);
+
+      expect(await video.exists(), isFalse);
+      expect(await audio.exists(), isFalse);
+      expect(await sidecar.exists(), isFalse);
+    });
+
     test('returns an empty archive when the root directory is absent', () async {
       final missing = Directory('${root.path}/missing');
 

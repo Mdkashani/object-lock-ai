@@ -150,6 +150,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     _multiTargetSelection.clear();
     _faceFrameGate.reset();
     _faceLandmarks = const [];
+    _latestFaceEmbeddings = const [];
+    _liveIdentityMatches = const [];
+    _faceIdentityMessage = 'Face identity is initializing.';
     _selectedTargetName = null;
     _objectTracker.clear();
     _latestCameraFrame = null;
@@ -461,9 +464,10 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         // 0.34 is an upstream LFW benchmark threshold, not calibrated for
         // this app's camera/population or masked faces. Treat results only as
         // possible matches; never silently assign a verified identity.
-        for (final observation in embeddings) {
+        // Do not surface a name when multiple faces make the match ambiguous.
+        if (embeddings.length == 1) {
           candidates.addAll(await _faceIdentityRepository.findMatches(
-            observation.embedding,
+            embeddings.single.embedding,
             threshold: 0.34,
           ));
         }
@@ -494,16 +498,25 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
             ? 'No facial landmarks in the current frame.'
             : '${faces.length} face(s) • $pointCount landmark points';
         _faceIdentityMessage = embeddings.isEmpty
-            ? 'No face embedding available in this frame.'
-            : candidates.isEmpty
-                ? '${embeddings.length} face(s) • no enrolled identity match'
-                : 'Possible match: ${candidates.first.record.name} • confirmation required';
+            ? faces.isEmpty
+                ? 'No face detected in the current frame.'
+                : 'Face detected, but embedding is unavailable.'
+            : embeddings.length > 1
+                ? '${embeddings.length} faces • select one face to enroll; no name assigned'
+                : candidates.isEmpty
+                    ? 'Face detected • no enrolled identity match'
+                    : 'Possible match: ${candidates.first.record.name} • confirmation required';
       });
     } catch (error) {
       if (mounted &&
           generation == _detectionGeneration &&
           identical(controller, _cameraController)) {
-        setState(() => _faceLandmarkMessage = 'Face landmarks unavailable: $error');
+        setState(() {
+          _faceLandmarkMessage = 'Face landmarks unavailable: $error';
+          _latestFaceEmbeddings = const [];
+          _liveIdentityMatches = const [];
+          _faceIdentityMessage = 'Identity analysis unavailable for this frame.';
+        });
       }
     }
   }

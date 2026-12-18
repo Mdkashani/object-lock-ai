@@ -259,7 +259,7 @@ class _RecordingGalleryScreenState extends State<RecordingGalleryScreen> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('حذف ضبط از آرشیو؟'),
-        content: Text(
+        content: const Text(
           'ویدئو، صدای جداگانه و اطلاعات این ضبط حذف می‌شوند. '
           'این عملیات قابل بازگشت نیست.',
         ),

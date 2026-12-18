@@ -86,5 +86,5 @@ else:
         count=1,
     )
 if replacements != 1:
-    raise SystemExit("Could not safely set Android minSdk to 23 in generated Gradle file.")
+    raise SystemExit("Could not safely set Android minSdk to 24 in generated Gradle file.")
 gradle_file.write_text(updated, encoding="utf-8")

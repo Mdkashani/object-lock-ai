@@ -2,9 +2,9 @@ import 'dart:typed_data';
 import 'dart:ui';
 
 import 'package:camera/camera.dart';
-import 'package:face_detection_tflite/face_detection_tflite.dart' as face;
+import 'package:face_detection_tflite/face_detection_tflite_native.dart' as face;
 import 'package:flutter_litert/flutter_litert.dart'
-    show CameraFrameRotation, cameraFrameToBgrMat, prepareCameraFrameFromImage;
+    show CameraFrameRotation, prepareCameraFrameFromImage;
 
 /// One face detected in an encoded image and its on-device embedding.
 ///
@@ -113,7 +113,7 @@ class FaceEmbeddingEngine {
     );
     if (cameraFrame == null) return const [];
 
-    final mat = cameraFrameToBgrMat(
+    final mat = face.cameraFrameToBgrMat(
       cameraFrame,
       maxDim: maxDimension,
     );

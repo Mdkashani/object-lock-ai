@@ -28,6 +28,20 @@ class RecordingExportService {
     return result;
   }
 
+  Future<String> createVideoThumbnail({
+    required String videoPath,
+    required String outputPath,
+  }) async {
+    final result = await _channel.invokeMethod<String>('createVideoThumbnail', {
+      'videoPath': videoPath,
+      'outputPath': outputPath,
+    });
+    if (result == null || result.isEmpty) {
+      throw StateError('Android did not return the generated thumbnail path.');
+    }
+    return result;
+  }
+
   Future<String> exportAudioToMusic({
     required String sourcePath,
     required String displayName,

@@ -34,6 +34,8 @@ class _RecordingGalleryScreenState extends State<RecordingGalleryScreen> {
   String? _deletingId;
   String? _playingAudioPath;
   String? _error;
+  String _filter = 'all';
+  final Map<String, Future<String?>> _thumbnailFutures = {};
   StreamSubscription<PlayerState>? _playerStateSubscription;
 
   @override
@@ -64,6 +66,38 @@ class _RecordingGalleryScreenState extends State<RecordingGalleryScreen> {
         _loading = false;
       });
     }
+  }
+
+  List<RecordingArchiveEntry> get _visibleEntries {
+    switch (_filter) {
+      case 'video':
+        return _entries.where((entry) => entry.videoExists).toList();
+      case 'audio':
+        return _entries.where((entry) => entry.audioExists).toList();
+      default:
+        return _entries;
+    }
+  }
+
+  Future<String?> _thumbnailFor(RecordingArchiveEntry entry) {
+    return _thumbnailFutures.putIfAbsent(entry.videoPath, () async {
+      try {
+        final directory = Directory('${widget.rootPath}/.thumbnails');
+        await directory.create(recursive: true);
+        final outputPath =
+            '${directory.path}${Platform.pathSeparator}${entry.id}.jpg';
+        final file = File(outputPath);
+        if (await file.exists() && await file.length() > 0) {
+          return outputPath;
+        }
+        return await widget.exportService.createVideoThumbnail(
+          videoPath: entry.videoPath,
+          outputPath: outputPath,
+        );
+      } catch (_) {
+        return null;
+      }
+    });
   }
 
   Future<void> _toggleAudio(RecordingArchiveEntry entry) async {
@@ -253,7 +287,8 @@ class _RecordingGalleryScreenState extends State<RecordingGalleryScreen> {
         '${widget.rootPath}/.thumbnails/${entry.id}.jpg',
       );
       if (await thumbnail.exists()) await thumbnail.delete();
-      
+      _thumbnailFutures.remove(entry.videoPath);
+
       if (!mounted) return;
       await _loadArchive();
       if (mounted) {
@@ -316,10 +351,42 @@ class _RecordingGalleryScreenState extends State<RecordingGalleryScreen> {
                         onRefresh: _loadArchive,
                         child: ListView.separated(
                           padding: const EdgeInsets.all(14),
-                          itemCount: _entries.length,
+                          itemCount: _visibleEntries.isEmpty
+                              ? 2
+                              : _visibleEntries.length + 1,
                           separatorBuilder: (_, __) => const SizedBox(height: 12),
                           itemBuilder: (context, index) {
-                            final entry = _entries[index];
+                            if (index == 0) {
+                              return Wrap(
+                                spacing: 8,
+                                children: [
+                                  FilterChip(
+                                    label: const Text('همه'),
+                                    selected: _filter == 'all',
+                                    onSelected: (_) => setState(() => _filter = 'all'),
+                                  ),
+                                  FilterChip(
+                                    label: const Text('ویدئو'),
+                                    selected: _filter == 'video',
+                                    onSelected: (_) => setState(() => _filter = 'video'),
+                                  ),
+                                  FilterChip(
+                                    label: const Text('صوت'),
+                                    selected: _filter == 'audio',
+                                    onSelected: (_) => setState(() => _filter = 'audio'),
+                                  ),
+                                ],
+                              );
+                            }
+                            if (_visibleEntries.isEmpty) {
+                              return const Padding(
+                                padding: EdgeInsets.all(24),
+                                child: Center(
+                                  child: Text('در این دسته ضبطی وجود ندارد.'),
+                                ),
+                              );
+                            }
+                            final entry = _visibleEntries[index - 1];
                             final isPlaying = _playingAudioPath == entry.audioPath &&
                                 _audioPlayer.playing;
                             return Card(
@@ -335,7 +402,16 @@ class _RecordingGalleryScreenState extends State<RecordingGalleryScreen> {
                                   children: [
                                     Row(
                                       children: [
-                                        const Icon(Icons.movie_outlined, color: Color(0xFF20C6C1)),
+                                        if (entry.videoExists)
+                                          _VideoThumbnail(
+                                            future: _thumbnailFor(entry),
+                                          )
+                                        else
+                                          const Icon(
+                                            Icons.graphic_eq,
+                                            color: Color(0xFF20C6C1),
+                                            size: 34,
+                                          ),
                                         const SizedBox(width: 9),
                                         Expanded(
                                           child: Column(
@@ -423,6 +499,38 @@ class _RecordingGalleryScreenState extends State<RecordingGalleryScreen> {
         bottomNavigationBar: _exporting
             ? const LinearProgressIndicator(minHeight: 3)
             : null,
+      );
+}
+
+class _VideoThumbnail extends StatelessWidget {
+  const _VideoThumbnail({required this.future});
+
+  final Future<String?> future;
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<String?>(
+        future: future,
+        builder: (context, snapshot) => ClipRRect(
+          borderRadius: BorderRadius.circular(10),
+          child: Container(
+            width: 64,
+            height: 64,
+            color: const Color(0xFF0D132A),
+            child: snapshot.data != null
+                ? Image.file(
+                    File(snapshot.data!),
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => const Icon(
+                      Icons.movie_outlined,
+                      color: Color(0xFF20C6C1),
+                    ),
+                  )
+                : const Icon(
+                    Icons.movie_outlined,
+                    color: Color(0xFF20C6C1),
+                  ),
+          ),
+        ),
       );
 }
 

@@ -1,6 +1,7 @@
 package com.example.object_lock_ai
 
 import android.content.ContentValues
+import android.graphics.Bitmap
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -15,6 +16,7 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 
@@ -26,7 +28,12 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
-                if (call.method != "muxRecording" && call.method != "exportAudioToMusic") {
+                if (call.method !in setOf(
+                        "muxRecording",
+                        "exportAudioToMusic",
+                        "createVideoThumbnail"
+                    )
+                ) {
                     result.notImplemented()
                     return@setMethodCallHandler
                 }
@@ -52,6 +59,13 @@ class MainActivity : FlutterActivity() {
                                 val displayName = call.argument<String>("displayName")
                                     ?: error("displayName is required")
                                 exportAudioToMusic(sourcePath, displayName)
+                            }
+                            "createVideoThumbnail" -> {
+                                val videoPath = call.argument<String>("videoPath")
+                                    ?: error("videoPath is required")
+                                val outputPath = call.argument<String>("outputPath")
+                                    ?: error("outputPath is required")
+                                createVideoThumbnail(videoPath, outputPath)
                             }
                             else -> error("Unsupported recording export operation.")
                         }
@@ -271,6 +285,40 @@ class MainActivity : FlutterActivity() {
             1024 * 1024
         }
         return requested.coerceIn(256 * 1024, 8 * 1024 * 1024)
+    }
+
+    private fun createVideoThumbnail(videoPath: String, outputPath: String): String {
+        val source = File(videoPath)
+        require(source.isFile && source.length() > 0L) {
+            "Video source is missing or empty."
+        }
+        val output = File(outputPath)
+        output.parentFile?.mkdirs()
+        val retriever = MediaMetadataRetriever()
+        var frame: Bitmap? = null
+        try {
+            retriever.setDataSource(source.absolutePath)
+            val decoded = retriever.getFrameAtTime(
+                0L,
+                MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+            ) ?: error("The video does not contain a decodable preview frame.")
+            frame = decoded
+            FileOutputStream(output).use { stream ->
+                require(decoded.compress(Bitmap.CompressFormat.JPEG, 72, stream)) {
+                    "Android could not encode the video thumbnail."
+                }
+            }
+            require(output.isFile && output.length() > 0L) {
+                "Generated video thumbnail is empty."
+            }
+            return output.absolutePath
+        } catch (error: Exception) {
+            output.delete()
+            throw error
+        } finally {
+            frame?.recycle()
+            retriever.release()
+        }
     }
 
     private fun exportAudioToMusic(sourcePath: String, displayName: String): String {

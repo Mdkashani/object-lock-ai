@@ -114,6 +114,21 @@ void main() {
       expect(storage.readCount, 1);
     });
 
+    test('renames an enrolled identity without changing its biometric template', () async {
+      final embedding = Float32List(256)..[0] = 1;
+      await repository.enroll(id: 'person-1', name: 'Old name', embedding: embedding, consentGranted: true);
+      await repository.rename('person-1', '  New name  ');
+      final renamed = (await repository.list()).single;
+      expect(renamed.name, 'New name');
+      expect(renamed.embedding, orderedEquals(embedding));
+      expect(renamed.id, 'person-1');
+    });
+
+    test('rejects empty rename and unknown identity', () async {
+      await expectLater(repository.rename('missing', 'Name'), throwsA(isA<StateError>()));
+      await expectLater(repository.rename('missing', '  '), throwsA(isA<ArgumentError>()));
+    });
+
     test('deletes an enrolled identity from secure storage', () async {
       await repository.enroll(
         id: 'person-1',

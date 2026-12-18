@@ -94,7 +94,7 @@ def convert() -> None:
     converter.allow_custom_ops = False
     converter.optimizations = []
     model = converter.convert()
-    if not model.startswith(b"TFL3"):
+    if len(model) < 8 or model[4:8] != b"TFL3":
         raise RuntimeError("Converted file is not a valid TFLite flatbuffer.")
     TFLITE_PATH.write_bytes(model)
 

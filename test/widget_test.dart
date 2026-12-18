@@ -1,6 +1,5 @@
 import 'dart:ui' show Size;
 
-import 'package:flutter/material.dart' show Scaffold;
 import 'package:flutter/widgets.dart' show Directionality, TextDirection;
 
 import 'package:flutter_test/flutter_test.dart';
@@ -31,7 +30,11 @@ void main() {
     expect(find.byTooltip('Stop video'), findsNothing);
     expect(find.byTooltip('تنظیمات دوربین'), findsOneWidget);
     expect(find.byTooltip('نمایش وضعیت تحلیل'), findsOneWidget);
-    expect(Directionality.of(tester.element(find.byType(Scaffold))), TextDirection.rtl);
+
+    final directionality = tester.widget<Directionality>(
+      find.byType(Directionality).first,
+    );
+    expect(directionality.textDirection, TextDirection.rtl);
     expect(tester.takeException(), isNull);
   });
 }

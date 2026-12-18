@@ -14,6 +14,8 @@ import 'package:share_plus/share_plus.dart';
 
 import 'engines/detection/efficientdet_person_detector.dart';
 import 'engines/detection/face_landmark_detector.dart';
+import 'engines/identity/face_embedding_engine.dart';
+import 'engines/identity/face_identity_repository.dart';
 import 'core/geometry/normalized_rect.dart';
 import 'engines/motion/motion_analyzer.dart';
 import 'engines/tracking/multi_person_tracker.dart';
@@ -62,6 +64,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   final CameraOperationQueue _cameraOperations = CameraOperationQueue();
   final EfficientDetPersonDetector _personDetector = EfficientDetPersonDetector();
   final FaceLandmarkDetector _faceLandmarkDetector = FaceLandmarkDetector();
+  final FaceEmbeddingEngine _faceEmbeddingEngine = FaceEmbeddingEngine();
+  final FaceIdentityRepository _faceIdentityRepository =
+      FaceIdentityRepository(storage: FlutterSecureStringStore());
   final FrameProcessingGate _faceFrameGate = FrameProcessingGate(
     minimumInterval: const Duration(milliseconds: 400),
   );
@@ -88,6 +93,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   String? _detectionMessage = 'Preparing on-device object detector…';
   String _motionMessage = 'Motion analysis is initializing.';
   String _faceLandmarkMessage = 'Face landmark detection is initializing.';
+  String _faceIdentityMessage = 'Face identity is initializing.';
+  List<FaceEmbeddingObservation> _latestFaceEmbeddings = const [];
+  List<FaceIdentityMatch> _liveIdentityMatches = const [];
   int _detectionGeneration = 0;
   int _lastMotionUiUpdateMs = -1;
 
@@ -425,10 +433,50 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     int generation,
   ) async {
     try {
+      final rotation = _frameRotation(image, controller);
       final faces = await _faceLandmarkDetector.detect(
         image,
-        rotation: _frameRotation(image, controller),
+        rotation: rotation,
       );
+      if (!mounted ||
+          generation != _detectionGeneration ||
+          !identical(controller, _cameraController)) {
+        return;
+      }
+
+      // Embedding inference is rate-limited by _faceFrameGate and runs on the
+      // package's background isolate. It uses the same rotation-corrected BGR
+      // frame for face detection and embedding extraction.
+      List<FaceEmbeddingObservation> embeddings = const [];
+      List<FaceIdentityMatch> candidates = const [];
+      try {
+        if (!_faceEmbeddingEngine.isInitialized) {
+          await _faceEmbeddingEngine.initialize();
+        }
+        embeddings = await _faceEmbeddingEngine.extractFromCameraImage(
+          image,
+          rotation: rotation,
+          maxDimension: 640,
+        );
+        // 0.34 is an upstream LFW benchmark threshold, not calibrated for
+        // this app's camera/population or masked faces. Treat results only as
+        // possible matches; never silently assign a verified identity.
+        for (final observation in embeddings) {
+          candidates.addAll(await _faceIdentityRepository.findMatches(
+            observation.embedding,
+            threshold: 0.34,
+          ));
+        }
+      } catch (identityError) {
+        if (mounted &&
+            generation == _detectionGeneration &&
+            identical(controller, _cameraController)) {
+          setState(() {
+            _faceIdentityMessage = 'Identity analysis unavailable: $identityError';
+          });
+        }
+      }
+
       if (!mounted ||
           generation != _detectionGeneration ||
           !identical(controller, _cameraController)) {
@@ -440,9 +488,16 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       );
       setState(() {
         _faceLandmarks = faces;
+        _latestFaceEmbeddings = embeddings;
+        _liveIdentityMatches = candidates;
         _faceLandmarkMessage = faces.isEmpty
             ? 'No facial landmarks in the current frame.'
             : '${faces.length} face(s) • $pointCount landmark points';
+        _faceIdentityMessage = embeddings.isEmpty
+            ? 'No face embedding available in this frame.'
+            : candidates.isEmpty
+                ? '${embeddings.length} face(s) • no enrolled identity match'
+                : 'Possible match: ${candidates.first.record.name} • confirmation required';
       });
     } catch (error) {
       if (mounted &&
@@ -450,6 +505,92 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
           identical(controller, _cameraController)) {
         setState(() => _faceLandmarkMessage = 'Face landmarks unavailable: $error');
       }
+    }
+  }
+
+  Future<void> _enrollCurrentFace() async {
+    if (_latestFaceEmbeddings.length != 1) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('برای ثبت، فقط یک چهره باید در تصویر باشد.')),
+      );
+      return;
+    }
+
+    final nameController = TextEditingController();
+    var consentGranted = false;
+    try {
+      final accepted = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (context, setDialogState) => AlertDialog(
+            backgroundColor: const Color(0xFF151B35),
+            title: const Text('ثبت هویت چهره'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: nameController,
+                  autofocus: true,
+                  maxLength: 40,
+                  decoration: const InputDecoration(
+                    labelText: 'نام فرد',
+                    hintText: 'نامی برای شناسایی محلی',
+                  ),
+                ),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: consentGranted,
+                  onChanged: (value) => setDialogState(
+                    () => consentGranted = value ?? false,
+                  ),
+                  title: const Text(
+                    'فرد حاضر رضایت داده است الگوی بیومتریک چهره‌اش فقط روی این دستگاه ذخیره شود.',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                  controlAffinity: ListTileControlAffinity.leading,
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('انصراف'),
+              ),
+              FilledButton(
+                onPressed: consentGranted && nameController.text.trim().isNotEmpty
+                    ? () => Navigator.pop(dialogContext, true)
+                    : null,
+                child: const Text('ثبت امن'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (accepted != true || !consentGranted) return;
+
+      final observation = _latestFaceEmbeddings.single;
+      final id = 'face-${DateTime.now().microsecondsSinceEpoch}';
+      await _faceIdentityRepository.enroll(
+        id: id,
+        name: nameController.text,
+        embedding: observation.embedding,
+        consentGranted: consentGranted,
+      );
+      if (!mounted) return;
+      setState(() {
+        _faceIdentityMessage = 'هویت «${nameController.text.trim()}» با رضایت ثبت شد.';
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('الگوی چهره به‌صورت رمزگذاری‌شده ذخیره شد.')),
+      );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('ثبت هویت ناموفق بود: $error')),
+        );
+      }
+    } finally {
+      nameController.dispose();
     }
   }
 
@@ -1293,6 +1434,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       await controller?.dispose();
       await _personDetector.dispose();
       await _faceLandmarkDetector.close();
+      await _faceEmbeddingEngine.dispose();
     }
   }
 
@@ -1614,7 +1756,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                             ),
                           ),
                           Padding(
-                            padding: const EdgeInsets.only(top: 1, bottom: 6),
+                            padding: const EdgeInsets.only(top: 1),
                             child: Align(
                               alignment: Alignment.centerLeft,
                               child: Text(
@@ -1624,6 +1766,25 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                                 style: const TextStyle(fontSize: 10, color: Colors.white54),
                               ),
                             ),
+                          ),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  _faceIdentityMessage,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 10, color: Colors.white70),
+                                ),
+                              ),
+                              TextButton.icon(
+                                onPressed: _latestFaceEmbeddings.length == 1
+                                    ? _enrollCurrentFace
+                                    : null,
+                                icon: const Icon(Icons.person_add_alt_1, size: 15),
+                                label: const Text('ثبت چهره', style: TextStyle(fontSize: 11)),
+                              ),
+                            ],
                           ),
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceEvenly,

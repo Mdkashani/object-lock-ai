@@ -169,6 +169,24 @@ void main() {
       expect(await otherAudio.exists(), isTrue);
     });
 
+    test('uses audio timestamps for audio-only recording duration', () async {
+      final audios = Directory('${root.path}/audio');
+      await audios.create();
+      final audio = File('${audios.path}/audio-only.m4a');
+      await audio.writeAsBytes([1, 2, 3, 4]);
+      await File('${root.path}/audio-only.json').writeAsString(jsonEncode({
+        'recordingId': 'audio-only',
+        'audioFile': audio.path,
+        'audioStartedAt': '2026-12-15T08:00:00.000Z',
+        'audioStoppedAt': '2026-12-15T08:00:45.000Z',
+      }));
+
+      final entry = (await const RecordingArchiveRepository().list(root.path)).single;
+
+      expect(entry.recordedAt, DateTime.utc(2026, 12, 15, 8));
+      expect(entry.duration, const Duration(seconds: 45));
+    });
+
     test('returns an empty archive when the root directory is absent', () async {
       final missing = Directory('${root.path}/missing');
 

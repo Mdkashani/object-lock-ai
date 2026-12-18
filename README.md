@@ -15,9 +15,10 @@ Android-first, offline-first Flutter application for on-device camera analysis, 
 - Mask inference is rate-limited and dispatched through a worker isolate to reduce UI-thread blocking.
 - Silent MP4 video and a separate microphone M4A track are paired under a stable recording ID with a JSON sidecar and measured audio start offset.
 - Interrupted recording recovery preserves a valid audio-only archive when video finalization fails and does not publish an empty recording.
-- Recording gallery previews video and audio, supports video-only, audio-only, or muxed audio/video export, and preserves original archive sources during export.
+- Recording gallery previews video and audio, creates cached native video thumbnails on demand, filters video/audio entries, shows media sizes and duration, and supports explicit archive deletion.
+- Gallery export supports video-only, audio-only, or muxed audio/video output while preserving original archive sources.
 - Native Android MediaExtractor/MediaMuxer implementation interleaves audio and video samples using the measured signed start offset and verifies that the output contains both tracks.
-- Recording archive discovery rejects missing, empty, and out-of-directory media paths.
+- Recording archive discovery rejects missing, empty, cross-linked, and out-of-directory media paths; deletion is restricted to the matching recording ID and expected media filename.
 
 ## Model setup and CI
 

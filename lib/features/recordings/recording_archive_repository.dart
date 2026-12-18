@@ -108,7 +108,7 @@ class RecordingArchiveRepository {
         metadataPath: metadataFile.path,
         videoPath: videoPath,
         audioPath: audioPath,
-        recordedAt: recordedAt,
+        recordedAt: recordedAt ?? audioStartedAt,
         videoExists: videoExists,
         audioExists: audioExists,
         audioStartOffsetMs: rawAudioOffset is num ? rawAudioOffset.round() : 0,

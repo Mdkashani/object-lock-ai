@@ -70,7 +70,9 @@ class MainActivity : FlutterActivity() {
         val outputTrack: Int,
         val offsetUs: Long,
         val buffer: ByteBuffer,
-        val info: MediaCodec.BufferInfo = MediaCodec.BufferInfo()
+        val info: MediaCodec.BufferInfo = MediaCodec.BufferInfo(),
+        var exhausted: Boolean = false,
+        var samplesWritten: Long = 0L
     )
 
     private fun muxRecording(
@@ -137,32 +139,47 @@ class MainActivity : FlutterActivity() {
             // Write the next sample from whichever source has the earlier adjusted
             // presentation timestamp. This keeps the MP4 tracks interleaved and
             // preserves the measured microphone start delay.
-            while (true) {
+            // Drain each input independently. Reaching EOS on one extractor must
+            // never terminate the other track before its remaining samples are muxed.
+            while (tracks.any { !it.exhausted }) {
                 var next: MuxTrack? = null
                 var nextTime = Long.MAX_VALUE
                 for (track in tracks) {
+                    if (track.exhausted) continue
                     val sampleTime = track.extractor.sampleTime
-                    if (sampleTime >= 0L) {
-                        val adjustedTime = sampleTime + track.offsetUs
-                        if (adjustedTime < nextTime) {
-                            next = track
-                            nextTime = adjustedTime
-                        }
+                    if (sampleTime < 0L) {
+                        track.exhausted = true
+                        continue
+                    }
+                    val adjustedTime = sampleTime + track.offsetUs
+                    if (adjustedTime < nextTime) {
+                        next = track
+                        nextTime = adjustedTime
                     }
                 }
-                val track = next ?: break
+                val track = next ?: continue
                 track.buffer.clear()
                 val size = track.extractor.readSampleData(track.buffer, 0)
-                if (size < 0) break
+                if (size < 0) {
+                    track.exhausted = true
+                    continue
+                }
                 track.buffer.position(0)
                 track.buffer.limit(size)
                 track.info.set(0, size, nextTime, track.extractor.sampleFlags)
                 muxer.writeSampleData(track.outputTrack, track.buffer, track.info)
-                track.extractor.advance()
+                track.samplesWritten += 1
+                if (!track.extractor.advance()) {
+                    track.exhausted = true
+                }
+            }
+            require(tracks.all { it.samplesWritten > 0L }) {
+                "Muxing produced an empty audio or video track."
             }
             muxer.stop()
             muxerStarted = false
             require(output.isFile && output.length() > 0L) { "Muxed MP4 output is empty." }
+            verifyMuxedOutput(output)
         } catch (error: Exception) {
             output.delete()
             throw error
@@ -173,6 +190,36 @@ class MainActivity : FlutterActivity() {
             try { muxer?.release() } catch (_: Exception) { }
             videoExtractor.release()
             audioExtractor.release()
+        }
+    }
+
+    private fun verifyMuxedOutput(output: File) {
+        val extractor = MediaExtractor()
+        try {
+            extractor.setDataSource(output.absolutePath)
+            val videoTrack = findTrack(extractor, "video/")
+            val audioTrack = findTrack(extractor, "audio/")
+            extractor.selectTrack(videoTrack)
+            extractor.selectTrack(audioTrack)
+            var videoSamples = 0L
+            var audioSamples = 0L
+            var latestPresentationTimeUs = 0L
+            while (extractor.sampleTrackIndex >= 0) {
+                when (extractor.sampleTrackIndex) {
+                    videoTrack -> videoSamples += 1
+                    audioTrack -> audioSamples += 1
+                }
+                latestPresentationTimeUs = maxOf(latestPresentationTimeUs, extractor.sampleTime)
+                if (!extractor.advance()) break
+            }
+            require(videoSamples > 0L && audioSamples > 0L) {
+                "Muxed MP4 must contain non-empty audio and video tracks."
+            }
+            require(latestPresentationTimeUs > 0L) {
+                "Muxed MP4 has no valid presentation timeline."
+            }
+        } finally {
+            extractor.release()
         }
     }
 

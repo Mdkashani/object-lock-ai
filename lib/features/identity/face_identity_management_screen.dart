@@ -30,6 +30,15 @@ class _FaceIdentityManagementScreenState extends State<FaceIdentityManagementScr
     }
   }
 
+  String _formatDateTime(DateTime value) {
+    final date = value.toLocal();
+    final day = date.day.toString().padLeft(2, '0');
+    final month = date.month.toString().padLeft(2, '0');
+    final hour = date.hour.toString().padLeft(2, '0');
+    final minute = date.minute.toString().padLeft(2, '0');
+    return '${date.year}/$month/$day  •  $hour:$minute';
+  }
+
   Future<void> _rename(FaceIdentityRecord record) async {
     final controller = TextEditingController(text: record.name);
     try {
@@ -122,17 +131,64 @@ class _FaceIdentityManagementScreenState extends State<FaceIdentityManagementScr
         onRefresh: _load,
         child: ListView.separated(
           padding: const EdgeInsets.all(16),
-          itemCount: _records.length,
+          itemCount: _records.length + 1,
           separatorBuilder: (_, __) => const SizedBox(height: 10),
           itemBuilder: (context, index) {
-            final record = _records[index];
+            if (index == 0) {
+              return Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    begin: Alignment.topRight,
+                    end: Alignment.bottomLeft,
+                    colors: [Color(0xFF1A2850), Color(0xFF11182F)],
+                  ),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: const Color(0x3320C6C1)),
+                ),
+                child: Row(
+                  children: [
+                    const DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: Color(0x2220C6C1),
+                        borderRadius: BorderRadius.all(Radius.circular(14)),
+                      ),
+                      child: SizedBox(
+                        width: 48,
+                        height: 48,
+                        child: Icon(Icons.verified_user_outlined, color: Color(0xFF20C6C1), size: 25),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('${_records.length} هویت ثبت‌شده', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                          const SizedBox(height: 4),
+                          const Text(
+                            'الگوهای چهره به‌صورت رمزگذاری‌شده و فقط روی همین دستگاه نگهداری می‌شوند.',
+                            style: TextStyle(fontSize: 11, color: Colors.white70, height: 1.4),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }
+            final record = _records[index - 1];
             final busy = _busyId == record.id || _busyId == '__all__';
             return Card(
               color: const Color(0xFF151B35),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
+                side: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
+              ),
               child: ListTile(
                 leading: const CircleAvatar(backgroundColor: Color(0xFF20344A), child: Icon(Icons.face, color: Color(0xFF20C6C1))),
                 title: Text(record.name, style: const TextStyle(fontWeight: FontWeight.w700)),
-                subtitle: Text('ثبت‌شده: ${record.createdAt.toLocal()}\nالگو: ${record.modelVersion}', maxLines: 2, overflow: TextOverflow.ellipsis),
+                subtitle: Text('ثبت: ${_formatDateTime(record.createdAt)}\nمدل: ${record.modelVersion}', maxLines: 2, overflow: TextOverflow.ellipsis),
                 isThreeLine: true,
                 trailing: busy ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
                   : PopupMenuButton<String>(

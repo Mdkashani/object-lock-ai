@@ -14,6 +14,7 @@ import 'package:share_plus/share_plus.dart';
 
 import 'engines/detection/efficientdet_person_detector.dart';
 import 'engines/detection/face_landmark_detector.dart';
+import 'engines/detection/face_mask_detection_engine.dart';
 import 'engines/identity/face_embedding_engine.dart';
 import 'engines/identity/face_identity_repository.dart';
 import 'core/geometry/normalized_rect.dart';
@@ -65,6 +66,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   final CameraOperationQueue _cameraOperations = CameraOperationQueue();
   final EfficientDetPersonDetector _personDetector = EfficientDetPersonDetector();
   final FaceLandmarkDetector _faceLandmarkDetector = FaceLandmarkDetector();
+  final FaceMaskDetectionEngine _faceMaskDetectionEngine = FaceMaskDetectionEngine();
   final FaceEmbeddingEngine _faceEmbeddingEngine = FaceEmbeddingEngine();
   final FaceIdentityRepository _faceIdentityRepository =
       FaceIdentityRepository(storage: FlutterSecureStringStore());
@@ -95,6 +97,8 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   String _motionMessage = 'Motion analysis is initializing.';
   String _faceLandmarkMessage = 'Face landmark detection is initializing.';
   String _faceIdentityMessage = 'Face identity is initializing.';
+  String _maskMessage = 'Mask detection is initializing.';
+  List<FaceMaskObservation> _maskObservations = const [];
   List<FaceEmbeddingObservation> _latestFaceEmbeddings = const [];
   int _detectionGeneration = 0;
   int _lastMotionUiUpdateMs = -1;
@@ -440,6 +444,20 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         image,
         rotation: rotation,
       );
+      List<FaceMaskObservation> maskObservations = const [];
+      try {
+        if (!_faceMaskDetectionEngine.isInitialized) {
+          await _faceMaskDetectionEngine.initialize();
+        }
+        maskObservations = await _faceMaskDetectionEngine.detect(
+          image,
+          rotation: rotation,
+        );
+      } catch (maskError) {
+        if (mounted && generation == _detectionGeneration && identical(controller, _cameraController)) {
+          setState(() => _maskMessage = 'تشخیص ماسک در دسترس نیست: $maskError');
+        }
+      }
       if (!mounted ||
           generation != _detectionGeneration ||
           !identical(controller, _cameraController)) {
@@ -491,6 +509,10 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       );
       setState(() {
         _faceLandmarks = faces;
+        _maskObservations = maskObservations;
+        _maskMessage = maskObservations.isEmpty
+            ? 'ماسک: مورد قابل تشخیصی در این فریم نیست.'
+            : 'ماسک: ${maskObservations.where((item) => item.status == FaceMaskStatus.mask).length} • بدون ماسک: ${maskObservations.where((item) => item.status == FaceMaskStatus.noMask).length}';
         _latestFaceEmbeddings = embeddings;
         _faceLandmarkMessage = faces.isEmpty
             ? 'No facial landmarks in the current frame.'
@@ -1456,6 +1478,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       await _personDetector.dispose();
       await _faceLandmarkDetector.close();
       await _faceEmbeddingEngine.dispose();
+    await _faceMaskDetectionEngine.dispose();
     }
   }
 
@@ -1780,6 +1803,14 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(fontSize: 10, color: Colors.white54),
                               ),
+                            ),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.only(top: 1),
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: Text(_maskMessage, maxLines: 1, overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 10, color: Colors.white54)),
                             ),
                           ),
                           Padding(

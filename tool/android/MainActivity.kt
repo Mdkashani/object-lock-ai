@@ -131,9 +131,22 @@ class MainActivity : FlutterActivity() {
             audioExtractor.selectTrack(audioInputTrack)
             val videoBuffer = ByteBuffer.allocate(sampleBufferSize(videoFormat))
             val audioBuffer = ByteBuffer.allocate(sampleBufferSize(audioFormat))
+            require(audioStartOffsetMs in -60_000L..60_000L) {
+                "Audio/video start offset is outside the supported one-minute range."
+            }
+            // Keep the measured signed offset. If audio began before video,
+            // shift both tracks forward by the same amount so no MP4 PTS is
+            // negative and their relative synchronization remains unchanged.
+            val audioOffsetUs = audioStartOffsetMs * 1000L
+            val timelineShiftUs = if (audioOffsetUs < 0L) -audioOffsetUs else 0L
             val tracks = listOf(
-                MuxTrack(videoExtractor, videoOutputTrack, 0L, videoBuffer),
-                MuxTrack(audioExtractor, audioOutputTrack, audioStartOffsetMs.coerceAtLeast(0L) * 1000L, audioBuffer)
+                MuxTrack(videoExtractor, videoOutputTrack, timelineShiftUs, videoBuffer),
+                MuxTrack(
+                    audioExtractor,
+                    audioOutputTrack,
+                    audioOffsetUs + timelineShiftUs,
+                    audioBuffer
+                )
             )
 
             // Write the next sample from whichever source has the earlier adjusted
@@ -203,20 +216,40 @@ class MainActivity : FlutterActivity() {
             extractor.selectTrack(audioTrack)
             var videoSamples = 0L
             var audioSamples = 0L
-            var latestPresentationTimeUs = 0L
+            var videoLastPresentationTimeUs = -1L
+            var audioLastPresentationTimeUs = -1L
             while (extractor.sampleTrackIndex >= 0) {
                 when (extractor.sampleTrackIndex) {
-                    videoTrack -> videoSamples += 1
-                    audioTrack -> audioSamples += 1
+                    videoTrack -> {
+                        videoSamples += 1
+                        videoLastPresentationTimeUs =
+                            maxOf(videoLastPresentationTimeUs, extractor.sampleTime)
+                    }
+                    audioTrack -> {
+                        audioSamples += 1
+                        audioLastPresentationTimeUs =
+                            maxOf(audioLastPresentationTimeUs, extractor.sampleTime)
+                    }
                 }
-                latestPresentationTimeUs = maxOf(latestPresentationTimeUs, extractor.sampleTime)
                 if (!extractor.advance()) break
             }
             require(videoSamples > 0L && audioSamples > 0L) {
                 "Muxed MP4 must contain non-empty audio and video tracks."
             }
-            require(latestPresentationTimeUs > 0L) {
-                "Muxed MP4 has no valid presentation timeline."
+            val videoFormat = extractor.getTrackFormat(videoTrack)
+            val audioFormat = extractor.getTrackFormat(audioTrack)
+            val videoDurationUs = if (videoFormat.containsKey(MediaFormat.KEY_DURATION)) {
+                maxOf(videoFormat.getLong(MediaFormat.KEY_DURATION), videoLastPresentationTimeUs)
+            } else {
+                videoLastPresentationTimeUs
+            }
+            val audioDurationUs = if (audioFormat.containsKey(MediaFormat.KEY_DURATION)) {
+                maxOf(audioFormat.getLong(MediaFormat.KEY_DURATION), audioLastPresentationTimeUs)
+            } else {
+                audioLastPresentationTimeUs
+            }
+            require(videoDurationUs > 0L && audioDurationUs > 0L) {
+                "Muxed MP4 must contain valid audio and video presentation timelines."
             }
         } finally {
             extractor.release()

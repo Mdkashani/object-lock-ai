@@ -28,6 +28,7 @@ import 'features/live_camera/person_overlay_painter.dart';
 import 'features/live_camera/person_selection.dart';
 import 'features/live_camera/recording_session_paths.dart';
 import 'features/recordings/recording_gallery_screen.dart';
+import 'features/identity/face_identity_management_screen.dart';
 import 'features/recordings/recording_session_finalizer.dart';
 
 void main() => runApp(const ObjectLockApp());
@@ -1227,6 +1228,16 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     });
   }
 
+  Future<void> _openIdentityManagement() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => FaceIdentityManagementScreen(
+          repository: _faceIdentityRepository,
+        ),
+      ),
+    );
+  }
+
   Future<void> _openRecordingGallery() async {
     try {
       final documents = await getApplicationDocumentsDirectory();
@@ -1670,6 +1681,12 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                           icon: Icons.video_library_outlined,
                           tooltip: 'Recording gallery',
                           onPressed: _openRecordingGallery,
+                        ),
+                        const SizedBox(width: 8),
+                        _glassIconButton(
+                          icon: Icons.face_6_outlined,
+                          tooltip: 'Manage enrolled identities',
+                          onPressed: _openIdentityManagement,
                         ),
                       ],
                     ),

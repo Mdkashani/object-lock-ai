@@ -67,6 +67,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   final EfficientDetPersonDetector _personDetector = EfficientDetPersonDetector();
   final FaceLandmarkDetector _faceLandmarkDetector = FaceLandmarkDetector();
   final FaceMaskDetectionEngine _faceMaskDetectionEngine = FaceMaskDetectionEngine();
+  final FrameProcessingGate _maskFrameGate = FrameProcessingGate(
+    minimumInterval: const Duration(milliseconds: 800),
+  );
   final FaceEmbeddingEngine _faceEmbeddingEngine = FaceEmbeddingEngine();
   final FaceIdentityRepository _faceIdentityRepository =
       FaceIdentityRepository(storage: FlutterSecureStringStore());
@@ -153,6 +156,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     _selectedTargetLock.clear();
     _multiTargetSelection.clear();
     _faceFrameGate.reset();
+    _maskFrameGate.reset();
     _faceLandmarks = const [];
     _latestFaceEmbeddings = const [];
     _faceIdentityMessage = 'Face identity is initializing.';
@@ -444,18 +448,26 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         image,
         rotation: rotation,
       );
-      List<FaceMaskObservation> maskObservations = const [];
-      try {
-        if (!_faceMaskDetectionEngine.isInitialized) {
-          await _faceMaskDetectionEngine.initialize();
-        }
-        maskObservations = await _faceMaskDetectionEngine.detect(
-          image,
-          rotation: rotation,
-        );
-      } catch (maskError) {
-        if (mounted && generation == _detectionGeneration && identical(controller, _cameraController)) {
-          setState(() => _maskMessage = 'تشخیص ماسک در دسترس نیست: $maskError');
+      List<FaceMaskObservation> maskObservations = _maskObservations;
+      final maskTimestamp = _frameClock.elapsedMilliseconds;
+      if (_maskFrameGate.tryStart(maskTimestamp)) {
+        try {
+          if (!_faceMaskDetectionEngine.isInitialized) {
+            await _faceMaskDetectionEngine.initialize();
+          }
+          maskObservations = await _faceMaskDetectionEngine.detect(
+            image,
+            rotation: rotation,
+          );
+        } catch (maskError) {
+          if (mounted && generation == _detectionGeneration && identical(controller, _cameraController)) {
+            setState(() {
+              _maskObservations = const [];
+              _maskMessage = 'تشخیص ماسک در دسترس نیست: $maskError';
+            });
+          }
+        } finally {
+          _maskFrameGate.complete();
         }
       }
       if (!mounted ||

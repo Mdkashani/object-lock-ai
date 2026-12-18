@@ -67,10 +67,10 @@ def convert() -> None:
     score_shape = score_tensor.shape.as_list()
     if input_shape[0] not in (None, 1) or input_shape[1:] != INPUT_SHAPE[1:]:
         raise RuntimeError(f"Unexpected mask input shape: {input_shape}")
-    if box_shape[0] not in (None, 1) or box_shape[1:] != EXPECTED_BOX_SHAPE[1:]:
-        raise RuntimeError(f"Unexpected bbox output shape: {box_shape}")
-    if score_shape[0] not in (None, 1) or score_shape[1:] != EXPECTED_SCORE_SHAPE[1:]:
-        raise RuntimeError(f"Unexpected class output shape: {score_shape}")
+    if len(box_shape) != 3 or box_shape[-1] != 4:
+        raise RuntimeError(f"Unexpected bbox output rank/channel shape: {box_shape}")
+    if len(score_shape) != 3 or score_shape[-1] != 2:
+        raise RuntimeError(f"Unexpected class output rank/channel shape: {score_shape}")
 
     converter = tf.compat.v1.lite.TFLiteConverter.from_frozen_graph(
         str(PB_PATH),

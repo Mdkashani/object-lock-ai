@@ -95,7 +95,6 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   String _faceLandmarkMessage = 'Face landmark detection is initializing.';
   String _faceIdentityMessage = 'Face identity is initializing.';
   List<FaceEmbeddingObservation> _latestFaceEmbeddings = const [];
-  List<FaceIdentityMatch> _liveIdentityMatches = const [];
   int _detectionGeneration = 0;
   int _lastMotionUiUpdateMs = -1;
 
@@ -151,7 +150,6 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     _faceFrameGate.reset();
     _faceLandmarks = const [];
     _latestFaceEmbeddings = const [];
-    _liveIdentityMatches = const [];
     _faceIdentityMessage = 'Face identity is initializing.';
     _selectedTargetName = null;
     _objectTracker.clear();
@@ -493,7 +491,6 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       setState(() {
         _faceLandmarks = faces;
         _latestFaceEmbeddings = embeddings;
-        _liveIdentityMatches = candidates;
         _faceLandmarkMessage = faces.isEmpty
             ? 'No facial landmarks in the current frame.'
             : '${faces.length} face(s) • $pointCount landmark points';
@@ -514,7 +511,6 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         setState(() {
           _faceLandmarkMessage = 'Face landmarks unavailable: $error';
           _latestFaceEmbeddings = const [];
-          _liveIdentityMatches = const [];
           _faceIdentityMessage = 'Identity analysis unavailable for this frame.';
         });
       }

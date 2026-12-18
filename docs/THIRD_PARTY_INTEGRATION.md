@@ -146,13 +146,13 @@ The luma motion analyzer runs on the Y plane with median brightness-offset compe
 ## Face embedding adapter (2026-12-16)\n\n- `face_detection_tflite: ^7.0.1` is used through the project-owned `FaceEmbeddingEngine` boundary.\n- The adapter accepts encoded JPEG/PNG input, detects all faces, and extracts a 256-dimensional embedding for each face. It does not own the camera lifecycle or persistent biometric storage.\n- The model comparison threshold must be supplied by the caller and calibrated for the target device and population. The upstream LFW threshold is not a validated masked-face threshold.\n- Model source/licence review and the exclusion rationale for the other three candidates are recorded in `docs/FOUR_REPOSITORY_AUDIT.md`.\n\n## Explicitly not implemented or claimed
 
 - Full ByteTrack implementation, Kalman filtering, or appearance embeddings.
-- Live-camera face identity matching, persistent enrollment, and verified identity mapping. A separate encoded-image embedding adapter now exists, but it is not connected to the camera stream or an enrollment store.
+- Verified identity mapping and a full identity-management UI. Live camera embeddings and consent-gated encrypted enrollment are implemented; match output remains an unverified candidate.
 - Cross-camera re-identification.
 - Verified employee identity mapping.
 - Entry/exit zone events, attendance, or payroll integration.
 - Work-activity classification or employee performance scoring.
 - Physical-device callback delivery during MP4 recording, inference speed, motion sensitivity, false-positive rate, battery, thermal, and long-duration stability validation.
-- Physical-device verification of microphone/camera concurrency, M4A validity, audio/video drift, permission denial behavior, lifecycle interruption, and multi-file sharing. A muxed single-file audio+video export is not implemented yet.
+- Physical-device verification of microphone/camera concurrency, M4A validity, audio/video drift, permission denial behavior, lifecycle interruption, and multi-file sharing. Native muxing of audio+video into MP4 is implemented and CI-built, but not yet verified against real recordings on a device.
 - iPhone, desktop, IP camera, DVR/NVR, or CCTV vendor integration.
 
 ## Verification boundary

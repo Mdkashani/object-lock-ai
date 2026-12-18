@@ -355,12 +355,12 @@ class _RecordingGalleryScreenState extends State<RecordingGalleryScreen> {
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Icon(Icons.video_library_outlined, size: 56, color: Color(0xFF20C6C1)),
-                            const SizedBox(height: 14),
-                            const Text('هنوز ضبطی در آرشیو وجود ندارد.', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
-                            const SizedBox(height: 8),
-                            const Text(
-                              'پس از ضبط ویدئو یا صدا، فایل‌های اصلی به‌صورت خصوصی در این بخش نمایش داده می‌شوند.',
+                            Icon(Icons.video_library_outlined, size: 56, color: Color(0xFF20C6C1)), 
+                            SizedBox(height: 14),
+                            Text('هنوز ضبطی در آرشیو وجود ندارد.', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700)), 
+                            SizedBox(height: 8),
+                            Text(
+                              'پس از ضبط ویدئو یا صدا، فایل‌های اصلی به‌صورت خصوصی در این بخش نمایش داده می‌شوند.', 
                               textAlign: TextAlign.center,
                               style: TextStyle(color: Colors.white54, height: 1.5),
                             ),

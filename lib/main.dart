@@ -1512,6 +1512,15 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     super.dispose();
   }
 
+  String get _cameraStatusLabel => switch (_cameraState.status) {
+        CameraSessionStatus.idle => 'متوقف',
+        CameraSessionStatus.initializing => 'در حال راه‌اندازی',
+        CameraSessionStatus.permissionDenied => 'نیازمند مجوز',
+        CameraSessionStatus.unavailable => 'در دسترس نیست',
+        CameraSessionStatus.error => 'دارای خطا',
+        CameraSessionStatus.ready => 'آماده',
+      };
+
   Widget _buildCameraPreview() {
     final controller = _cameraController;
     if (_cameraState.isReady && controller != null) {
@@ -1745,7 +1754,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                   child: Row(mainAxisSize: MainAxisSize.min, children: [
                     Icon(Icons.circle, size: 8, color: _cameraState.isReady ? Colors.greenAccent : Colors.orangeAccent),
                     const SizedBox(width: 7),
-                    Text(_cameraState.isReady ? 'زنده' : 'وضعیت دوربین: ${_cameraState.status.name}',
+                    Text(_cameraState.isReady ? 'زنده' : 'دوربین: $_cameraStatusLabel',
                         style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
                   ]),
                 ),

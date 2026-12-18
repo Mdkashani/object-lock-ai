@@ -152,7 +152,8 @@ The luma motion analyzer runs on the Y plane with median brightness-offset compe
 - CI checks graph input/output runtime shapes and compares deterministic frozen-graph outputs with TFLite outputs. The Flutter engine performs YUV420 RGB preprocessing, SSD decode/NMS, and runs inference through `IsolateInterpreter` to avoid blocking the UI isolate.
 - The mask detector is a classifier only; it is not an identity model. Third-party training-data provenance and real-world accuracy still require separate review.
 - Model source/licence review and the exclusion rationale for the other candidates are recorded in `docs/FOUR_REPOSITORY_AUDIT.md`.
-\n## Explicitly not implemented or claimed
+
+## Explicitly not implemented or claimed
 
 - Full ByteTrack implementation, Kalman filtering, or appearance embeddings.
 - Verified identity mapping. Live camera embeddings, consent-gated encrypted enrollment, and identity management are implemented; match output remains an unverified candidate.

@@ -74,14 +74,14 @@ if not gradle_file.exists():
 gradle_content = gradle_file.read_text(encoding="utf-8")
 if gradle_file.suffix == ".kts":
     updated, replacements = re.subn(
-        r"minSdk\\s*=\\s*flutter\\.minSdkVersion",
+        r"minSdk\s*=\s*flutter\.minSdkVersion",
         "minSdk = 23",
         gradle_content,
         count=1,
     )
 else:
     updated, replacements = re.subn(
-        r"minSdkVersion\\s+flutter\\.minSdkVersion",
+        r"minSdkVersion\s+flutter\.minSdkVersion",
         "minSdkVersion 23",
         gradle_content,
         count=1,

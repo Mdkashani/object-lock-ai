@@ -126,6 +126,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   double _minZoomLevel = 1;
   double _maxZoomLevel = 1;
   String? _cameraControlMessage;
+  String? _focusStatusMessage;
+  Offset? _focusIndicatorPosition;
+  Timer? _focusIndicatorTimer;
   bool _isVideoRecording = false;
   bool _isVideoBusy = false;
   int _videoFramesReceived = 0;
@@ -766,6 +769,66 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     };
   }
 
+  Future<void> _focusCameraAt(Offset position, Size viewSize) async {
+    final controller = _cameraController;
+    final imageSize = _detectionImageSize;
+    if (controller == null ||
+        !controller.value.isInitialized ||
+        !_cameraState.isReady ||
+        imageSize == null) {
+      return;
+    }
+
+    final isFrontCamera = controller.description.lensDirection ==
+        CameraLensDirection.front;
+    final focusPoint = mapPreviewTapToNormalizedPoint(
+      position: position,
+      imageSize: imageSize,
+      viewSize: viewSize,
+      mirror: isFrontCamera,
+    );
+    if (focusPoint == null) return;
+
+    _focusIndicatorTimer?.cancel();
+    if (mounted) {
+      setState(() {
+        _focusIndicatorPosition = position;
+        _focusStatusMessage = 'نقطه فوکوس انتخاب شد.';
+      });
+    }
+    _focusIndicatorTimer = Timer(const Duration(milliseconds: 1100), () {
+      if (mounted) setState(() => _focusIndicatorPosition = null);
+    });
+
+    if (!controller.value.focusPointSupported) {
+      if (mounted) {
+        setState(() {
+          _focusStatusMessage =
+              'فوکوس نقطه‌ای در این دوربین پشتیبانی نمی‌شود؛ تشخیص و قفل سوژه فعال می‌ماند.';
+        });
+      }
+      return;
+    }
+
+    try {
+      await controller.setFocusMode(FocusMode.auto);
+      await controller.setFocusPoint(focusPoint);
+      if (!mounted || !identical(controller, _cameraController)) return;
+      setState(() {
+        _focusStatusMessage = 'فوکوس خودکار روی نقطه لمس‌شده تنظیم شد.';
+      });
+    } on CameraException catch (error) {
+      if (!mounted || !identical(controller, _cameraController)) return;
+      setState(() {
+        _focusStatusMessage =
+            'فوکوس نقطه‌ای توسط سخت‌افزار/درایور رد شد: ${error.description ?? error.code}';
+      });
+    } catch (error) {
+      if (!mounted || !identical(controller, _cameraController)) return;
+      setState(() => _focusStatusMessage = 'تنظیم فوکوس انجام نشد: $error');
+    }
+  }
+
   void _selectPersonAt(Offset position, Size viewSize) {
     final imageSize = _detectionImageSize;
     final frame = _latestCameraFrame;
@@ -1337,6 +1400,8 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                   setSheetState(() {});
                 },
               ),
+              if (_focusStatusMessage != null)
+                Text(_focusStatusMessage!, style: const TextStyle(color: Color(0xFF20C6C1))),
               if (_cameraControlMessage != null) Text(_cameraControlMessage!, style: const TextStyle(color: Colors.orangeAccent)),
               const SizedBox(height: 8),
               Text('Detection: ${_detectionMessage ?? 'Initializing'}', maxLines: 2, overflow: TextOverflow.ellipsis),
@@ -1505,6 +1570,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _focusIndicatorTimer?.cancel();
     ++_cameraGeneration;
     final controller = _cameraController;
     _cameraController = null;
@@ -1664,11 +1730,51 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
               child: LayoutBuilder(
                 builder: (context, constraints) => GestureDetector(
                   behavior: HitTestBehavior.opaque,
-                  onTapUp: (details) => _selectPersonAt(details.localPosition, constraints.biggest),
+                  onTapUp: (details) {
+                    unawaited(_focusCameraAt(
+                      details.localPosition,
+                      constraints.biggest,
+                    ));
+                    _selectPersonAt(
+                      details.localPosition,
+                      constraints.biggest,
+                    );
+                  },
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
                       _buildCameraPreview(),
+                      if (_focusIndicatorPosition case final focusPosition?)
+                        Positioned(
+                          left: focusPosition.dx - 25,
+                          top: focusPosition.dy - 25,
+                          child: IgnorePointer(
+                            child: Container(
+                              width: 50,
+                              height: 50,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: const Color(0xFFE5B982),
+                                  width: 2,
+                                ),
+                                boxShadow: const [
+                                  BoxShadow(
+                                    color: Color(0x88654320),
+                                    blurRadius: 10,
+                                  ),
+                                ],
+                              ),
+                              child: const Center(
+                                child: Icon(
+                                  Icons.center_focus_strong,
+                                  size: 22,
+                                  color: Color(0xFFE5B982),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                       if (_cameraState.isReady && _detectionImageSize != null)
                         Positioned.fill(
                           child: IgnorePointer(

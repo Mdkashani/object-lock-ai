@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:object_lock_ai/core/geometry/normalized_rect.dart';
 import 'package:object_lock_ai/engines/tracking/object_reidentification.dart';
+import 'package:object_lock_ai/engines/tracking/multi_person_tracker.dart';
 
 void main() {
   Uint8List patternedFrame({int offset = 0, bool inverted = false}) {
@@ -58,6 +59,69 @@ void main() {
   });
 
   group('ObjectReidentificationGallery', () {
+    test('refreshes an object's retention while it remains visible', () {
+      final gallery = ObjectReidentificationGallery(
+        retention: const Duration(hours: 2),
+      );
+      final appearance = signature(patternedFrame());
+      gallery.remember(
+        identityKey: 'object-1',
+        label: 'car',
+        displayName: 'خودروی آبی',
+        signature: appearance,
+        timestampMs: 1000,
+      );
+      gallery.refresh(
+        identityKey: 'object-1',
+        signature: appearance,
+        timestampMs: 60 * 60 * 1000,
+      );
+
+      expect(
+        gallery.match(
+          label: 'car',
+          signature: appearance,
+          timestampMs: 150 * 60 * 1000,
+        )?.identityKey,
+        'object-1',
+      );
+    });
+
+    test('tracker re-identifies a named non-face object after track expiry', () {
+      final tracker = MultiPersonTracker(
+        minimumIou: 0.2,
+        smoothingFactor: 1,
+        maxTrackAge: const Duration(seconds: 1),
+      );
+      final appearance = signature(patternedFrame());
+      final first = tracker.update([
+        PersonDetection(
+          box: NormalizedRect.fromLTRB(0.05, 0.1, 0.25, 0.5),
+          confidence: 0.95,
+          label: 'car',
+          appearance: appearance,
+        ),
+      ], timestampMs: 1000).single;
+      final identityKey = tracker.rememberIdentity(
+        trackId: first.trackId,
+        displayName: 'خودروی آبی',
+        timestampMs: 1000,
+      );
+
+      final returned = tracker.update([
+        PersonDetection(
+          box: NormalizedRect.fromLTRB(0.7, 0.1, 0.9, 0.5),
+          confidence: 0.95,
+          label: 'car',
+          appearance: appearance,
+        ),
+      ], timestampMs: 5000).single;
+
+      expect(returned.trackId, isNot(first.trackId));
+      expect(returned.identityKey, identityKey);
+    });
+
+
     test('matches a named object after its live track has expired', () {
       final gallery = ObjectReidentificationGallery();
       final appearance = signature(patternedFrame());

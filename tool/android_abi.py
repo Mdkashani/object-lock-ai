@@ -27,7 +27,7 @@ def add_arm64_abi_filter(source: str, *, kotlin_dsl: bool) -> str:
     # Insert at the start of the closing-brace line. Inserting immediately
     # before the brace leaves its indentation in front of the new block and
     # produces malformed Gradle formatting.
-    line_start = source.rfind("\\n", 0, closing_brace) + 1
+    line_start = source.rfind("\n", 0, closing_brace) + 1
     closing_indent = source[line_start:closing_brace]
     if closing_indent.strip():
         raise ValueError("defaultConfig closing brace must be on its own line")
@@ -36,14 +36,14 @@ def add_arm64_abi_filter(source: str, *, kotlin_dsl: bool) -> str:
 
     if kotlin_dsl:
         block = (
-            f'{child_indent}ndk {{\\n'
-            f'{nested_indent}abiFilters += listOf("arm64-v8a")\\n'
-            f"{child_indent}}}\\n"
+            f'{child_indent}ndk {{\n'
+            f'{nested_indent}abiFilters += listOf("arm64-v8a")\n'
+            f"{child_indent}}}\n"
         )
     else:
         block = (
-            f"{child_indent}ndk {{\\n"
-            f'{nested_indent}abiFilters "arm64-v8a"\\n'
-            f"{child_indent}}}\\n"
+            f"{child_indent}ndk {{\n"
+            f'{nested_indent}abiFilters "arm64-v8a"\n'
+            f"{child_indent}}}\n"
         )
     return source[:line_start] + block + source[line_start:]

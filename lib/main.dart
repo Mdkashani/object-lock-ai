@@ -166,7 +166,6 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     _faceLandmarks = const [];
     _latestFaceEmbeddings = const [];
     _faceIdentityMessage = 'در حال راه‌اندازی تطبیق هویت چهره…';
-    _selectedTargetName = null;
     _latestCameraFrame = null;
     _detectionImageSize = null;
     if (!mounted || generation != _cameraGeneration) return;
@@ -511,12 +510,14 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
             threshold: 0.34,
           );
           if (matches.isEmpty) continue;
-          identityCandidates.add(FaceTrackIdentityCandidate(
-            trackId: trackId,
-            identityId: matches.first.record.id,
-            displayName: matches.first.record.name,
-            similarity: matches.first.similarity,
-          ));
+          for (final match in matches) {
+            identityCandidates.add(FaceTrackIdentityCandidate(
+              trackId: trackId,
+              identityId: match.record.id,
+              displayName: match.record.name,
+              similarity: match.similarity,
+            ));
+          }
         }
       } catch (identityError) {
         identityErrorMessage = 'تحلیل هویت در این فریم در دسترس نیست: $identityError';
@@ -1804,7 +1805,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                               onPressed: () => setState(() => _showDiagnostics = !_showDiagnostics),
                               icon: Icon(_showDiagnostics ? Icons.expand_less : Icons.tune, size: 18, color: const Color(0xFF20C6C1)),
                             ),
-                            if (_selectedTargetBox != null || _multiTargetSelection.activeTrackId != null)
+                            if (_multiTargetSelection.activeTrackId != null)
                               IconButton(
                                 tooltip: 'نام‌گذاری سوژه',
                                 visualDensity: VisualDensity.compact,

@@ -2,7 +2,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:object_lock_ai/core/geometry/normalized_rect.dart';
-import 'package:object_lock_ai/features/tracking/object_reidentification.dart';
+import 'package:object_lock_ai/engines/tracking/object_reidentification.dart';
 
 void main() {
   Uint8List patternedFrame({int offset = 0, bool inverted = false}) {

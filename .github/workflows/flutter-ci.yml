@@ -54,14 +54,16 @@ jobs:
         run: flutter test --reporter expanded
       - name: Build arm64-v8a release APK only
         run: |
-          flutter build apk --release --target-platform android-arm64
-          cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/object-lock-ai-arm64-v8a-release.apk
+          flutter build apk --release --target-platform android-arm64 --split-per-abi
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk build/app/outputs/flutter-apk/object-lock-ai-arm64-v8a-release.apk
       - name: Verify arm64 APK output
         run: |
           test -s build/app/outputs/flutter-apk/object-lock-ai-arm64-v8a-release.apk
-          unzip -l build/app/outputs/flutter-apk/object-lock-ai-arm64-v8a-release.apk | grep -q 'lib/arm64-v8a/'
-          if unzip -l build/app/outputs/flutter-apk/object-lock-ai-arm64-v8a-release.apk | grep -Eq 'lib/(armeabi-v7a|x86_64)/'; then
-            echo "Unexpected non-arm64 native libraries found in APK"
+          unzip -Z1 build/app/outputs/flutter-apk/object-lock-ai-arm64-v8a-release.apk | grep -q '^lib/arm64-v8a/'
+          unexpected="$(unzip -Z1 build/app/outputs/flutter-apk/object-lock-ai-arm64-v8a-release.apk | grep -E '^lib/(armeabi-v7a|x86_64)/' || true)"
+          if [ -n "$unexpected" ]; then
+            echo "Unexpected non-arm64 native libraries found in APK:"
+            printf '%s\\n' "$unexpected"
             exit 1
           fi
       - name: Upload arm64-v8a release APK

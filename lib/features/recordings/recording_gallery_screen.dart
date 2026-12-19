@@ -31,8 +31,11 @@ class _RecordingGalleryScreenState extends State<RecordingGalleryScreen> {
   List<RecordingArchiveEntry> _entries = const [];
   bool _loading = true;
   bool _exporting = false;
+  String? _deletingId;
   String? _playingAudioPath;
   String? _error;
+  String _filter = 'all';
+  final Map<String, Future<String?>> _thumbnailFutures = {};
   StreamSubscription<PlayerState>? _playerStateSubscription;
 
   @override
@@ -63,6 +66,38 @@ class _RecordingGalleryScreenState extends State<RecordingGalleryScreen> {
         _loading = false;
       });
     }
+  }
+
+  List<RecordingArchiveEntry> get _visibleEntries {
+    switch (_filter) {
+      case 'video':
+        return _entries.where((entry) => entry.videoExists).toList();
+      case 'audio':
+        return _entries.where((entry) => entry.audioExists).toList();
+      default:
+        return _entries;
+    }
+  }
+
+  Future<String?> _thumbnailFor(RecordingArchiveEntry entry) {
+    return _thumbnailFutures.putIfAbsent(entry.videoPath, () async {
+      try {
+        final directory = Directory('${widget.rootPath}/.thumbnails');
+        await directory.create(recursive: true);
+        final outputPath =
+            '${directory.path}${Platform.pathSeparator}${entry.id}.jpg';
+        final file = File(outputPath);
+        if (await file.exists() && await file.length() > 0) {
+          return outputPath;
+        }
+        return await widget.exportService.createVideoThumbnail(
+          videoPath: entry.videoPath,
+          outputPath: outputPath,
+        );
+      } catch (_) {
+        return null;
+      }
+    });
   }
 
   Future<void> _toggleAudio(RecordingArchiveEntry entry) async {
@@ -201,6 +236,87 @@ class _RecordingGalleryScreenState extends State<RecordingGalleryScreen> {
     }
   }
 
+  String _formatBytes(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) {
+      return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    }
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+
+  String _formatDuration(Duration duration) {
+    final hours = duration.inHours;
+    final minutes = duration.inMinutes.remainder(60);
+    final seconds = duration.inSeconds.remainder(60);
+    if (hours > 0) {
+      return '${hours.toString().padLeft(2, '0')}:${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
+    }
+    return '${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
+  }
+
+  String _formatDateTime(DateTime? value) {
+    if (value == null) return 'زمان ثبت نامشخص';
+    final date = value.toLocal();
+    final day = date.day.toString().padLeft(2, '0');
+    final month = date.month.toString().padLeft(2, '0');
+    final hour = date.hour.toString().padLeft(2, '0');
+    final minute = date.minute.toString().padLeft(2, '0');
+    return '${date.year}/$month/$day  •  $hour:$minute';
+  }
+
+  Future<void> _deleteEntry(RecordingArchiveEntry entry) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('حذف ضبط از آرشیو؟'),
+        content: const Text(
+          'ویدئو، صدای جداگانه و اطلاعات این ضبط حذف می‌شوند. '
+          'این عملیات قابل بازگشت نیست.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('انصراف'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('حذف دائمی'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || _deletingId != null) return;
+    setState(() => _deletingId = entry.id);
+    try {
+      if (_playingAudioPath == entry.audioPath) {
+        await _audioPlayer.stop();
+        _playingAudioPath = null;
+      }
+      await widget.archive.delete(widget.rootPath, entry);
+      final thumbnail = File(
+        '${widget.rootPath}/.thumbnails/${entry.id}.jpg',
+      );
+      if (await thumbnail.exists()) await thumbnail.delete();
+      _thumbnailFutures.remove(entry.videoPath);
+
+      if (!mounted) return;
+      await _loadArchive();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('ضبط از آرشیو حذف شد.')),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('حذف ضبط ناموفق بود: $error')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _deletingId = null);
+    }
+  }
+
   Future<void> _openVideo(RecordingArchiveEntry entry) async {
     if (!entry.videoExists) return;
     await showDialog<void>(
@@ -236,19 +352,109 @@ class _RecordingGalleryScreenState extends State<RecordingGalleryScreen> {
                 ? Center(child: Text(_error!, textAlign: TextAlign.center))
                 : _entries.isEmpty
                     ? const Center(
-                        child: Text(
-                          'هنوز ضبطی در آرشیو وجود ندارد.',
-                          style: TextStyle(color: Colors.white70),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.video_library_outlined, size: 56, color: Color(0xFF20C6C1)), 
+                            SizedBox(height: 14),
+                            Text('هنوز ضبطی در آرشیو وجود ندارد.', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700)), 
+                            SizedBox(height: 8),
+                            Text(
+                              'پس از ضبط ویدئو یا صدا، فایل‌های اصلی به‌صورت خصوصی در این بخش نمایش داده می‌شوند.', 
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: Colors.white54, height: 1.5),
+                            ),
+                          ],
                         ),
                       )
                     : RefreshIndicator(
                         onRefresh: _loadArchive,
                         child: ListView.separated(
                           padding: const EdgeInsets.all(14),
-                          itemCount: _entries.length,
+                          itemCount: _visibleEntries.isEmpty
+                              ? 2
+                              : _visibleEntries.length + 1,
                           separatorBuilder: (_, __) => const SizedBox(height: 12),
                           itemBuilder: (context, index) {
-                            final entry = _entries[index];
+                            if (index == 0) {
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.all(16),
+                                    decoration: BoxDecoration(
+                                      gradient: const LinearGradient(
+                                        begin: Alignment.topRight,
+                                        end: Alignment.bottomLeft,
+                                        colors: [Color(0xFF1A2850), Color(0xFF11182F)],
+                                      ),
+                                      borderRadius: BorderRadius.circular(20),
+                                      border: Border.all(color: const Color(0x3320C6C1)),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        const DecoratedBox(
+                                          decoration: BoxDecoration(
+                                            color: Color(0x2220C6C1),
+                                            borderRadius: BorderRadius.all(Radius.circular(14)),
+                                          ),
+                                          child: SizedBox(
+                                            width: 48,
+                                            height: 48,
+                                            child: Icon(Icons.video_library_outlined, color: Color(0xFF20C6C1), size: 25),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 12),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              const Text('آرشیو ضبط‌ها', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                                              const SizedBox(height: 4),
+                                              Text(
+                                                '${_entries.length} ضبط ذخیره‌شده  •  ${_formatBytes(_entries.fold<int>(0, (total, entry) => total + entry.videoSizeBytes + entry.audioSizeBytes))}',
+                                                style: const TextStyle(fontSize: 11, color: Colors.white70),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  Wrap(
+                                    spacing: 8,
+                                    runSpacing: 8,
+                                    children: [
+                                      FilterChip(
+                                        label: const Text('همه'),
+                                        selected: _filter == 'all',
+                                        onSelected: (_) => setState(() => _filter = 'all'),
+                                      ),
+                                      FilterChip(
+                                        label: const Text('ویدئو'),
+                                        selected: _filter == 'video',
+                                        onSelected: (_) => setState(() => _filter = 'video'),
+                                      ),
+                                      FilterChip(
+                                        label: const Text('صوت'),
+                                        selected: _filter == 'audio',
+                                        onSelected: (_) => setState(() => _filter = 'audio'),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              );
+                            }
+                            if (_visibleEntries.isEmpty) {
+                              return const Padding(
+                                padding: EdgeInsets.all(24),
+                                child: Center(
+                                  child: Text('در این دسته ضبطی وجود ندارد.'),
+                                ),
+                              );
+                            }
+                            final entry = _visibleEntries[index - 1];
                             final isPlaying = _playingAudioPath == entry.audioPath &&
                                 _audioPlayer.playing;
                             return Card(
@@ -264,15 +470,49 @@ class _RecordingGalleryScreenState extends State<RecordingGalleryScreen> {
                                   children: [
                                     Row(
                                       children: [
-                                        const Icon(Icons.movie_outlined, color: Color(0xFF20C6C1)),
+                                        if (entry.videoExists)
+                                          _VideoThumbnail(
+                                            future: _thumbnailFor(entry),
+                                          )
+                                        else
+                                          const Icon(
+                                            Icons.graphic_eq,
+                                            color: Color(0xFF20C6C1),
+                                            size: 34,
+                                          ),
                                         const SizedBox(width: 9),
                                         Expanded(
-                                          child: Text(
-                                            entry.recordedAt?.toLocal().toString() ?? entry.id,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(fontWeight: FontWeight.w700),
+                                          child: Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                _formatDateTime(entry.recordedAt),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(fontWeight: FontWeight.w700),
+                                              ),
+                                              const SizedBox(height: 3),
+                                              Text(
+                                                '${entry.duration == null ? 'مدت نامشخص' : _formatDuration(entry.duration!)} • '
+                                                '${_formatBytes(entry.videoSizeBytes + entry.audioSizeBytes)}',
+                                                style: const TextStyle(fontSize: 11, color: Colors.white54),
+                                              ),
+                                            ],
                                           ),
+                                        ),
+                                        PopupMenuButton<String>(
+                                          enabled: !_exporting && _deletingId == null,
+                                          onSelected: (value) {
+                                            if (value == 'delete') {
+                                              unawaited(_deleteEntry(entry));
+                                            }
+                                          },
+                                          itemBuilder: (_) => const [
+                                            PopupMenuItem(
+                                              value: 'delete',
+                                              child: Text('حذف ضبط'),
+                                            ),
+                                          ],
                                         ),
                                       ],
                                     ),
@@ -283,7 +523,9 @@ class _RecordingGalleryScreenState extends State<RecordingGalleryScreen> {
                                           child: _MediaTile(
                                             icon: Icons.videocam_outlined,
                                             title: 'ویدئو',
-                                            subtitle: entry.videoExists ? entry.videoPath.split(Platform.pathSeparator).last : 'موجود نیست',
+                                            subtitle: entry.videoExists
+                                                ? '${entry.videoPath.split(Platform.pathSeparator).last} • ${_formatBytes(entry.videoSizeBytes)}'
+                                                : 'موجود نیست',
                                             available: entry.videoExists,
                                             onTap: entry.videoExists ? () => _openVideo(entry) : null,
                                           ),
@@ -293,7 +535,9 @@ class _RecordingGalleryScreenState extends State<RecordingGalleryScreen> {
                                           child: _MediaTile(
                                             icon: Icons.graphic_eq,
                                             title: 'صدای جداگانه',
-                                            subtitle: entry.audioExists ? 'M4A' : 'موجود نیست',
+                                            subtitle: entry.audioExists
+                                                ? 'M4A • ${_formatBytes(entry.audioSizeBytes)}'
+                                                : 'موجود نیست',
                                             available: entry.audioExists,
                                             onTap: entry.audioExists ? () => _toggleAudio(entry) : null,
                                             trailing: entry.audioExists
@@ -323,6 +567,38 @@ class _RecordingGalleryScreenState extends State<RecordingGalleryScreen> {
         bottomNavigationBar: _exporting
             ? const LinearProgressIndicator(minHeight: 3)
             : null,
+      );
+}
+
+class _VideoThumbnail extends StatelessWidget {
+  const _VideoThumbnail({required this.future});
+
+  final Future<String?> future;
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<String?>(
+        future: future,
+        builder: (context, snapshot) => ClipRRect(
+          borderRadius: BorderRadius.circular(10),
+          child: Container(
+            width: 76,
+            height: 76,
+            color: const Color(0xFF0D132A),
+            child: snapshot.data != null
+                ? Image.file(
+                    File(snapshot.data!),
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => const Icon(
+                      Icons.movie_outlined,
+                      color: Color(0xFF20C6C1),
+                    ),
+                  )
+                : const Icon(
+                    Icons.movie_outlined,
+                    color: Color(0xFF20C6C1),
+                  ),
+          ),
+        ),
       );
 }
 

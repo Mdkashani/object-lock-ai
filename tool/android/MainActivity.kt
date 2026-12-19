@@ -1,6 +1,7 @@
 package com.example.object_lock_ai
 
 import android.content.ContentValues
+import android.graphics.Bitmap
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -15,6 +16,7 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 
@@ -26,7 +28,12 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
-                if (call.method != "muxRecording" && call.method != "exportAudioToMusic") {
+                if (call.method !in setOf(
+                        "muxRecording",
+                        "exportAudioToMusic",
+                        "createVideoThumbnail"
+                    )
+                ) {
                     result.notImplemented()
                     return@setMethodCallHandler
                 }
@@ -53,6 +60,13 @@ class MainActivity : FlutterActivity() {
                                     ?: error("displayName is required")
                                 exportAudioToMusic(sourcePath, displayName)
                             }
+                            "createVideoThumbnail" -> {
+                                val videoPath = call.argument<String>("videoPath")
+                                    ?: error("videoPath is required")
+                                val outputPath = call.argument<String>("outputPath")
+                                    ?: error("outputPath is required")
+                                createVideoThumbnail(videoPath, outputPath)
+                            }
                             else -> error("Unsupported recording export operation.")
                         }
                         runOnUiThread { result.success(response) }
@@ -70,7 +84,9 @@ class MainActivity : FlutterActivity() {
         val outputTrack: Int,
         val offsetUs: Long,
         val buffer: ByteBuffer,
-        val info: MediaCodec.BufferInfo = MediaCodec.BufferInfo()
+        val info: MediaCodec.BufferInfo = MediaCodec.BufferInfo(),
+        var exhausted: Boolean = false,
+        var samplesWritten: Long = 0L
     )
 
     private fun muxRecording(
@@ -129,40 +145,68 @@ class MainActivity : FlutterActivity() {
             audioExtractor.selectTrack(audioInputTrack)
             val videoBuffer = ByteBuffer.allocate(sampleBufferSize(videoFormat))
             val audioBuffer = ByteBuffer.allocate(sampleBufferSize(audioFormat))
+            require(audioStartOffsetMs in -60_000L..60_000L) {
+                "Audio/video start offset is outside the supported one-minute range."
+            }
+            // Keep the measured signed offset. If audio began before video,
+            // shift both tracks forward by the same amount so no MP4 PTS is
+            // negative and their relative synchronization remains unchanged.
+            val audioOffsetUs = audioStartOffsetMs * 1000L
+            val timelineShiftUs = if (audioOffsetUs < 0L) -audioOffsetUs else 0L
             val tracks = listOf(
-                MuxTrack(videoExtractor, videoOutputTrack, 0L, videoBuffer),
-                MuxTrack(audioExtractor, audioOutputTrack, audioStartOffsetMs.coerceAtLeast(0L) * 1000L, audioBuffer)
+                MuxTrack(videoExtractor, videoOutputTrack, timelineShiftUs, videoBuffer),
+                MuxTrack(
+                    audioExtractor,
+                    audioOutputTrack,
+                    audioOffsetUs + timelineShiftUs,
+                    audioBuffer
+                )
             )
 
             // Write the next sample from whichever source has the earlier adjusted
             // presentation timestamp. This keeps the MP4 tracks interleaved and
             // preserves the measured microphone start delay.
-            while (true) {
+            // Drain each input independently. Reaching EOS on one extractor must
+            // never terminate the other track before its remaining samples are muxed.
+            while (tracks.any { !it.exhausted }) {
                 var next: MuxTrack? = null
                 var nextTime = Long.MAX_VALUE
                 for (track in tracks) {
+                    if (track.exhausted) continue
                     val sampleTime = track.extractor.sampleTime
-                    if (sampleTime >= 0L) {
-                        val adjustedTime = sampleTime + track.offsetUs
-                        if (adjustedTime < nextTime) {
-                            next = track
-                            nextTime = adjustedTime
-                        }
+                    if (sampleTime < 0L) {
+                        track.exhausted = true
+                        continue
+                    }
+                    val adjustedTime = sampleTime + track.offsetUs
+                    if (adjustedTime < nextTime) {
+                        next = track
+                        nextTime = adjustedTime
                     }
                 }
-                val track = next ?: break
+                val track = next ?: continue
                 track.buffer.clear()
                 val size = track.extractor.readSampleData(track.buffer, 0)
-                if (size < 0) break
+                if (size < 0) {
+                    track.exhausted = true
+                    continue
+                }
                 track.buffer.position(0)
                 track.buffer.limit(size)
                 track.info.set(0, size, nextTime, track.extractor.sampleFlags)
                 muxer.writeSampleData(track.outputTrack, track.buffer, track.info)
-                track.extractor.advance()
+                track.samplesWritten += 1
+                if (!track.extractor.advance()) {
+                    track.exhausted = true
+                }
+            }
+            require(tracks.all { it.samplesWritten > 0L }) {
+                "Muxing produced an empty audio or video track."
             }
             muxer.stop()
             muxerStarted = false
             require(output.isFile && output.length() > 0L) { "Muxed MP4 output is empty." }
+            verifyMuxedOutput(output)
         } catch (error: Exception) {
             output.delete()
             throw error
@@ -173,6 +217,56 @@ class MainActivity : FlutterActivity() {
             try { muxer?.release() } catch (_: Exception) { }
             videoExtractor.release()
             audioExtractor.release()
+        }
+    }
+
+    private fun verifyMuxedOutput(output: File) {
+        val extractor = MediaExtractor()
+        try {
+            extractor.setDataSource(output.absolutePath)
+            val videoTrack = findTrack(extractor, "video/")
+            val audioTrack = findTrack(extractor, "audio/")
+            extractor.selectTrack(videoTrack)
+            extractor.selectTrack(audioTrack)
+            var videoSamples = 0L
+            var audioSamples = 0L
+            var videoLastPresentationTimeUs = -1L
+            var audioLastPresentationTimeUs = -1L
+            while (extractor.sampleTrackIndex >= 0) {
+                when (extractor.sampleTrackIndex) {
+                    videoTrack -> {
+                        videoSamples += 1
+                        videoLastPresentationTimeUs =
+                            maxOf(videoLastPresentationTimeUs, extractor.sampleTime)
+                    }
+                    audioTrack -> {
+                        audioSamples += 1
+                        audioLastPresentationTimeUs =
+                            maxOf(audioLastPresentationTimeUs, extractor.sampleTime)
+                    }
+                }
+                if (!extractor.advance()) break
+            }
+            require(videoSamples > 0L && audioSamples > 0L) {
+                "Muxed MP4 must contain non-empty audio and video tracks."
+            }
+            val videoFormat = extractor.getTrackFormat(videoTrack)
+            val audioFormat = extractor.getTrackFormat(audioTrack)
+            val videoDurationUs = if (videoFormat.containsKey(MediaFormat.KEY_DURATION)) {
+                maxOf(videoFormat.getLong(MediaFormat.KEY_DURATION), videoLastPresentationTimeUs)
+            } else {
+                videoLastPresentationTimeUs
+            }
+            val audioDurationUs = if (audioFormat.containsKey(MediaFormat.KEY_DURATION)) {
+                maxOf(audioFormat.getLong(MediaFormat.KEY_DURATION), audioLastPresentationTimeUs)
+            } else {
+                audioLastPresentationTimeUs
+            }
+            require(videoDurationUs > 0L && audioDurationUs > 0L) {
+                "Muxed MP4 must contain valid audio and video presentation timelines."
+            }
+        } finally {
+            extractor.release()
         }
     }
 
@@ -191,6 +285,40 @@ class MainActivity : FlutterActivity() {
             1024 * 1024
         }
         return requested.coerceIn(256 * 1024, 8 * 1024 * 1024)
+    }
+
+    private fun createVideoThumbnail(videoPath: String, outputPath: String): String {
+        val source = File(videoPath)
+        require(source.isFile && source.length() > 0L) {
+            "Video source is missing or empty."
+        }
+        val output = File(outputPath)
+        output.parentFile?.mkdirs()
+        val retriever = MediaMetadataRetriever()
+        var frame: Bitmap? = null
+        try {
+            retriever.setDataSource(source.absolutePath)
+            val decoded = retriever.getFrameAtTime(
+                0L,
+                MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+            ) ?: error("The video does not contain a decodable preview frame.")
+            frame = decoded
+            FileOutputStream(output).use { stream ->
+                require(decoded.compress(Bitmap.CompressFormat.JPEG, 72, stream)) {
+                    "Android could not encode the video thumbnail."
+                }
+            }
+            require(output.isFile && output.length() > 0L) {
+                "Generated video thumbnail is empty."
+            }
+            return output.absolutePath
+        } catch (error: Exception) {
+            output.delete()
+            throw error
+        } finally {
+            frame?.recycle()
+            retriever.release()
+        }
     }
 
     private fun exportAudioToMusic(sourcePath: String, displayName: String): String {

@@ -5,6 +5,49 @@ import 'package:flutter_litert/flutter_litert.dart' show CoverFitTransform;
 import '../../core/geometry/normalized_rect.dart';
 import '../../engines/tracking/multi_person_tracker.dart';
 
+/// Returns whether a COCO detection belongs to a supported vehicle class.
+bool isVehicleObjectCategory(String category) {
+  const vehicleCategories = {'car', 'truck', 'bus', 'motorcycle'};
+  return vehicleCategories.contains(category.trim().toLowerCase());
+}
+
+/// Builds a small normalized ROI around a tap on a detected vehicle.
+///
+/// The ROI is square in pixel space, with a side equal to 8% of the shorter
+/// image dimension. It is clipped to image bounds; invalid geometry returns null.
+NormalizedRect? createVehicleTapRegion({
+  required Offset normalizedTap,
+  required Size imageSize,
+}) {
+  final x = normalizedTap.dx;
+  final y = normalizedTap.dy;
+  if (!x.isFinite ||
+      !y.isFinite ||
+      x < 0 ||
+      x > 1 ||
+      y < 0 ||
+      y > 1 ||
+      !imageSize.width.isFinite ||
+      !imageSize.height.isFinite ||
+      imageSize.width <= 0 ||
+      imageSize.height <= 0) {
+    return null;
+  }
+
+  final shorterSide = imageSize.width < imageSize.height
+      ? imageSize.width
+      : imageSize.height;
+  final sidePixels = shorterSide * 0.08;
+  final halfWidth = sidePixels / imageSize.width / 2;
+  final halfHeight = sidePixels / imageSize.height / 2;
+  final left = (x - halfWidth).clamp(0.0, 1.0).toDouble();
+  final top = (y - halfHeight).clamp(0.0, 1.0).toDouble();
+  final right = (x + halfWidth).clamp(0.0, 1.0).toDouble();
+  final bottom = (y + halfHeight).clamp(0.0, 1.0).toDouble();
+  if (right <= left || bottom <= top) return null;
+  return NormalizedRect.fromLTRB(left, top, right, bottom);
+}
+
 /// Returns the temporary track ID under [position] in the visible preview.
 ///
 /// The mapping is identical to the overlay's cover-fit crop and front-camera
@@ -181,11 +224,17 @@ class SelectedTargetLock {
 class MultiTargetSelection {
   final Map<int, NormalizedRect> _boxes = {};
   final Set<int> _lostTrackIds = {};
+  final Map<int, String> _names = {};
+  int? _activeTrackId;
 
   Set<int> get selectedTrackIds => Set.unmodifiable(_boxes.keys);
   Map<int, NormalizedRect> get boxes => Map.unmodifiable(_boxes);
   Set<int> get lostTrackIds => Set.unmodifiable(_lostTrackIds);
+  Map<int, String> get names => Map.unmodifiable(_names);
+  int? get activeTrackId => _activeTrackId;
   int get count => _boxes.length;
+
+  String? nameFor(int trackId) => _names[trackId];
 
   /// Adds [person], or removes it when it is already selected.
   /// Returns true when the subject is selected after this operation.
@@ -197,7 +246,26 @@ class MultiTargetSelection {
     }
     _boxes[id] = person.detection.box;
     _lostTrackIds.remove(id);
+    _activeTrackId = id;
     return true;
+  }
+
+  /// Stores a display name only while the corresponding track is selected.
+  bool setName(int trackId, String name) {
+    if (!_boxes.containsKey(trackId)) return false;
+    final normalized = name.trim();
+    if (normalized.isEmpty) {
+      _names.remove(trackId);
+    } else {
+      _names[trackId] = normalized;
+    }
+    _activeTrackId = trackId;
+    return true;
+  }
+
+  /// Clears only the active editing target, preserving all selected tracks.
+  void clearActiveSelection() {
+    _activeTrackId = null;
   }
 
   /// Updates each selected subject only from its own track ID.
@@ -218,11 +286,18 @@ class MultiTargetSelection {
 
   bool remove(int trackId) {
     _lostTrackIds.remove(trackId);
-    return _boxes.remove(trackId) != null;
+    _names.remove(trackId);
+    final removed = _boxes.remove(trackId) != null;
+    if (_activeTrackId == trackId) {
+      _activeTrackId = _boxes.isEmpty ? null : _boxes.keys.last;
+    }
+    return removed;
   }
 
   void clear() {
     _boxes.clear();
     _lostTrackIds.clear();
+    _names.clear();
+    _activeTrackId = null;
   }
 }

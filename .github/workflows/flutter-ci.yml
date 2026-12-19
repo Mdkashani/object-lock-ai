@@ -2,7 +2,7 @@ name: Flutter CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "fix/**"]
   pull_request:
 
 permissions:
@@ -23,6 +23,14 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Set up Python for mask model conversion
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install pinned TensorFlow converter
+        run: python -m pip install --disable-pip-version-check tensorflow-cpu==2.15.1
+      - name: Convert and validate owner-authorized mask model
+        run: python tool/convert_mask_model.py
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
@@ -30,31 +38,37 @@ jobs:
           cache: true
       - name: Generate Android platform scaffold
         run: flutter create --platforms=android --project-name object_lock_ai .
+      - name: Test Android ABI configuration
+        run: python3 -m unittest discover -s tool -p 'test_*.py' -v
       - name: Configure camera and microphone permissions
         run: python3 tool/ensure_android_permissions.py
       - name: Resolve dependencies
         run: flutter pub get
       - name: Bundle EfficientDet-Lite0 model
         run: dart run object_detection:download_models --models efficientdet_lite0.tflite --no-pubspec
+      - name: Bundle face detection, landmark, and embedding models
+        run: dart run face_detection_tflite:download_models --models face_detection_back.tflite,face_landmark.tflite,intel0095_float32.tflite --no-pubspec
       - name: Static analysis
         run: flutter analyze
       - name: Unit tests
         run: flutter test --reporter expanded
-      - name: Build universal release APK
+      - name: Build arm64-v8a release APK only
         run: |
-          flutter build apk --release
-          cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/app-universal-release.apk
-      - name: Build split-per-ABI release APKs
-        run: flutter build apk --release --split-per-abi
-      - name: Verify APK outputs
+          flutter build apk --release --target-platform android-arm64 --split-per-abi
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk build/app/outputs/flutter-apk/object-lock-ai-arm64-v8a-release.apk
+      - name: Verify arm64 APK output
         run: |
-          test -s build/app/outputs/flutter-apk/app-universal-release.apk
-          test -s build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
-          test -s build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
-          test -s build/app/outputs/flutter-apk/app-x86_64-release.apk
-      - name: Upload universal and ABI APKs
+          test -s build/app/outputs/flutter-apk/object-lock-ai-arm64-v8a-release.apk
+          unzip -Z1 build/app/outputs/flutter-apk/object-lock-ai-arm64-v8a-release.apk | grep -q '^lib/arm64-v8a/'
+          unexpected="$(unzip -Z1 build/app/outputs/flutter-apk/object-lock-ai-arm64-v8a-release.apk | grep -E '^lib/(armeabi-v7a|x86_64)/' || true)"
+          if [ -n "$unexpected" ]; then
+            echo "Unexpected non-arm64 native libraries found in APK:"
+            printf '%s\\n' "$unexpected"
+            exit 1
+          fi
+      - name: Upload arm64-v8a release APK
         uses: actions/upload-artifact@v4
         with:
-          name: object-lock-ai-release-apks
-          path: build/app/outputs/flutter-apk/*.apk
+          name: object-lock-ai-arm64-v8a-release
+          path: build/app/outputs/flutter-apk/object-lock-ai-arm64-v8a-release.apk
           if-no-files-found: error

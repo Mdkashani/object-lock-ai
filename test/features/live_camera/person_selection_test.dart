@@ -251,6 +251,27 @@ void main() {
       expect(selection.remove(1), isFalse);
     });
 
+    test('stores names per track and keeps the remaining active target', () {
+      final selection = MultiTargetSelection()
+        ..toggle(person(1, 0.1, 0.1, 0.3, 0.4));
+      expect(selection.activeTrackId, 1);
+      expect(selection.setName(1, 'Person One'), isTrue);
+
+      selection.toggle(person(2, 0.6, 0.1, 0.8, 0.4));
+      expect(selection.activeTrackId, 2);
+      expect(selection.setName(2, 'Person Two'), isTrue);
+      expect(selection.names, {1: 'Person One', 2: 'Person Two'});
+
+      selection.toggle(person(2, 0.6, 0.1, 0.8, 0.4));
+      expect(selection.activeTrackId, 1);
+      expect(selection.nameFor(2), isNull);
+      expect(selection.nameFor(1), 'Person One');
+
+      selection.clearActiveSelection();
+      expect(selection.activeTrackId, isNull);
+      expect(selection.nameFor(1), 'Person One');
+    });
+
     test('clear removes all selected subjects and lost markers', () {
       final selection = MultiTargetSelection()
         ..toggle(person(1, 0.1, 0.1, 0.3, 0.4))
@@ -262,6 +283,8 @@ void main() {
       expect(selection.count, 0);
       expect(selection.boxes, isEmpty);
       expect(selection.lostTrackIds, isEmpty);
+      expect(selection.names, isEmpty);
+      expect(selection.activeTrackId, isNull);
     });
   });
 }

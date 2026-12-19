@@ -1,5 +1,6 @@
 from pathlib import Path
 import xml.etree.ElementTree as ET
+import re
 
 manifest = Path("android/app/src/main/AndroidManifest.xml")
 if not manifest.exists():
@@ -42,6 +43,10 @@ if application is None:
 # Gallery album creation on Android 10 needs legacy storage behavior.
 application.set(android + "requestLegacyExternalStorage", "true")
 
+# Biometric templates are sensitive data. Prevent Android cloud/device backup
+# from copying encrypted preferences without the device-bound Keystore key.
+application.set(android + "allowBackup", "false")
+
 tree.write(manifest, encoding="utf-8", xml_declaration=True)
 
 
@@ -55,3 +60,35 @@ if not activity_source.is_file():
     raise SystemExit(f"Native recording activity template not found: {activity_source}")
 activity_destination.parent.mkdir(parents=True, exist_ok=True)
 activity_destination.write_text(activity_source.read_text(encoding="utf-8"), encoding="utf-8")
+
+
+# flutter_secure_storage 11.x requires API 23+, and flutter_litert 4.5.x
+# requires API 24+. Pin the app's minimum to the stricter dependency requirement.
+gradle_kts = Path("android/app/build.gradle.kts")
+gradle_groovy = Path("android/app/build.gradle")
+gradle_file = gradle_kts if gradle_kts.exists() else gradle_groovy
+if not gradle_file.exists():
+    raise SystemExit("Generated Android app Gradle file not found.")
+
+gradle_content = gradle_file.read_text(encoding="utf-8")
+if gradle_file.suffix == ".kts":
+    updated, replacements = re.subn(
+        r"minSdk\s*=\s*flutter\.minSdkVersion",
+        "minSdk = 24",
+        gradle_content,
+        count=1,
+    )
+else:
+    updated, replacements = re.subn(
+        r"minSdkVersion\s+flutter\.minSdkVersion",
+        "minSdkVersion 24",
+        gradle_content,
+        count=1,
+    )
+if replacements != 1:
+    raise SystemExit("Could not safely set Android minSdk to 24 in generated Gradle file.")
+
+# ABI-specific packaging is configured by the CI build's --split-per-abi
+# option. Do not combine it with NDK abiFilters: Android Gradle rejects the
+# combination when both filters target the same ABI.
+gradle_file.write_text(updated, encoding="utf-8")

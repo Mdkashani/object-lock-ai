@@ -36,7 +36,7 @@ Compatibility reviewed:
 - CI uses Flutter stable 3.50.3; the app's Dart lower bound is now >=3.10.0.
 - EfficientDet-Lite0 is used first; inference runs in the package's background isolate.
 - detectFromCameraImage performs camera-plane packing, color conversion, optional rotation, and downscaling off the UI thread.
-- The detector is configured for the COCO person category, score threshold 0.1, maximum 30 detections, and maximum frame dimension 640.
+- The detector is configured for all available COCO object categories, score threshold 0.1, maximum 30 detections, and maximum frame dimension 640.
 - Model weights are not part of the pub.dev package. CI runs dart run object_detection:download_models --models efficientdet_lite0.tflite --no-pubspec before analysis/build. The package downloader verifies the model checksum. The model is not committed to this repository.
 - The model is approximately 13.8 MB. Its MediaPipe/COCO attribution is retained in the NOTICE file.
 
@@ -97,7 +97,7 @@ rotationForFrame + detectionSize
         v
 EfficientDetPersonDetector
   object_detection / EfficientDet-Lite0
-  background isolate, person-only, score >=0.1, maxDim 640
+  background isolate, COCO object classes, score >=0.1, maxDim 640
         |
         v
 Normalized PersonDetection[]
@@ -119,7 +119,7 @@ The luma motion analyzer runs on the Y plane with median brightness-offset compe
 
 - Android-first Flutter camera preview, back-camera preference, camera switching, and lifecycle handling.
 - Silent MP4 recording remains independent from the detector. During recording, `startVideoRecording(onAvailable:)` supplies frames for motion analysis and bounded person inference; the separate image stream is not run concurrently.
-- EfficientDet-Lite0 person-only inference through a project-owned adapter.
+- EfficientDet-Lite0 COCO object-class inference through a project-owned adapter.
 - YUV420 camera stream, orientation compensation, frame throttling, and a 640-pixel maximum detection dimension.
 - Normalized person boxes and a cover-fit/mirror-aware live overlay.
 - ByteTrack-inspired high/low-confidence two-stage IoU association.
@@ -143,16 +143,26 @@ The luma motion analyzer runs on the Y plane with median brightness-offset compe
 - The selected target is rendered as one distinct lock overlay; its regular detector outline is hidden to avoid drawing two boxes around the same selection.
 - The template tracker is a lightweight appearance-matching fallback. It is not license-plate OCR, does not identify object meaning, and cannot promise recovery after long occlusion, abrupt scale changes, or a similar-looking object entering the search area. Physical-device tuning is still required.
 
+## Face embedding and mask classification (2026-12-18)
+
+- `face_detection_tflite: ^7.0.1` is used through the project-owned `FaceEmbeddingEngine` boundary for encoded images and live YUV420 camera frames.
+- Face embeddings are stored only after explicit consent, using encrypted app-private storage. A separate management screen supports rename, per-record deletion, and clear-all.
+- The model comparison threshold is still an uncalibrated candidate threshold; no verified identity decision is made, and masked-face identity matching is not validated.
+- The owner-authorized `face_mask_detection.pb` is fetched with Git-blob checksum verification and converted in CI to `assets/models/face_mask_detection.tflite`.
+- CI checks graph input/output runtime shapes and compares deterministic frozen-graph outputs with TFLite outputs. The Flutter engine performs YUV420 RGB preprocessing, SSD decode/NMS, and runs inference through `IsolateInterpreter` to avoid blocking the UI isolate.
+- The mask detector is a classifier only; it is not an identity model. Third-party training-data provenance and real-world accuracy still require separate review.
+- Model source/licence review and the exclusion rationale for the other candidates are recorded in `docs/FOUR_REPOSITORY_AUDIT.md`.
+
 ## Explicitly not implemented or claimed
 
 - Full ByteTrack implementation, Kalman filtering, or appearance embeddings.
-- Face recognition or identity verification.
+- Verified identity mapping. Live camera embeddings, consent-gated encrypted enrollment, and identity management are implemented; match output remains an unverified candidate.
 - Cross-camera re-identification.
 - Verified employee identity mapping.
 - Entry/exit zone events, attendance, or payroll integration.
 - Work-activity classification or employee performance scoring.
 - Physical-device callback delivery during MP4 recording, inference speed, motion sensitivity, false-positive rate, battery, thermal, and long-duration stability validation.
-- Physical-device verification of microphone/camera concurrency, M4A validity, audio/video drift, permission denial behavior, lifecycle interruption, and multi-file sharing. A muxed single-file audio+video export is not implemented yet.
+- Physical-device verification of microphone/camera concurrency, mask detector latency/accuracy, M4A validity, audio/video drift, permission denial behavior, lifecycle interruption, and multi-file sharing. Native muxing of audio+video into MP4 is implemented and CI-built, but not yet verified against real recordings on a device.
 - iPhone, desktop, IP camera, DVR/NVR, or CCTV vendor integration.
 
 ## Verification boundary

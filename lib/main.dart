@@ -14,6 +14,9 @@ import 'package:share_plus/share_plus.dart';
 
 import 'engines/detection/efficientdet_person_detector.dart';
 import 'engines/detection/face_landmark_detector.dart';
+import 'engines/detection/face_mask_detection_engine.dart';
+import 'engines/identity/face_embedding_engine.dart';
+import 'engines/identity/face_identity_repository.dart';
 import 'core/geometry/normalized_rect.dart';
 import 'engines/motion/motion_analyzer.dart';
 import 'engines/tracking/multi_person_tracker.dart';
@@ -26,6 +29,8 @@ import 'features/live_camera/person_overlay_painter.dart';
 import 'features/live_camera/person_selection.dart';
 import 'features/live_camera/recording_session_paths.dart';
 import 'features/recordings/recording_gallery_screen.dart';
+import 'features/identity/face_identity_management_screen.dart';
+import 'features/recordings/recording_session_finalizer.dart';
 
 void main() => runApp(const ObjectLockApp());
 
@@ -44,6 +49,10 @@ class ObjectLockApp extends StatelessWidget {
           scaffoldBackgroundColor: const Color(0xFF090B20),
           useMaterial3: true,
         ),
+        builder: (context, child) => Directionality(
+          textDirection: TextDirection.rtl,
+          child: child ?? const SizedBox.shrink(),
+        ),
         home: const CameraHomeScreen(),
       );
 }
@@ -61,6 +70,13 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   final CameraOperationQueue _cameraOperations = CameraOperationQueue();
   final EfficientDetPersonDetector _personDetector = EfficientDetPersonDetector();
   final FaceLandmarkDetector _faceLandmarkDetector = FaceLandmarkDetector();
+  final FaceMaskDetectionEngine _faceMaskDetectionEngine = FaceMaskDetectionEngine();
+  final FrameProcessingGate _maskFrameGate = FrameProcessingGate(
+    minimumInterval: const Duration(milliseconds: 800),
+  );
+  final FaceEmbeddingEngine _faceEmbeddingEngine = FaceEmbeddingEngine();
+  final FaceIdentityRepository _faceIdentityRepository =
+      FaceIdentityRepository(storage: FlutterSecureStringStore());
   final FrameProcessingGate _faceFrameGate = FrameProcessingGate(
     minimumInterval: const Duration(milliseconds: 400),
   );
@@ -84,11 +100,16 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   bool get _targetTrackingLost => _selectedTargetLock.isLost;
   CameraImage? _latestCameraFrame;
   Size? _detectionImageSize;
-  String? _detectionMessage = 'Preparing on-device object detector…';
-  String _motionMessage = 'Motion analysis is initializing.';
-  String _faceLandmarkMessage = 'Face landmark detection is initializing.';
+  String? _detectionMessage = 'در حال آماده‌سازی تشخیص سوژه…';
+  String _motionMessage = 'در حال راه‌اندازی تحلیل حرکت…';
+  String _faceLandmarkMessage = 'در حال راه‌اندازی تشخیص نقاط چهره…';
+  String _faceIdentityMessage = 'در حال راه‌اندازی تطبیق هویت چهره…';
+  String _maskMessage = 'در حال راه‌اندازی تشخیص ماسک…';
+  List<FaceMaskObservation> _maskObservations = const [];
+  List<FaceEmbeddingObservation> _latestFaceEmbeddings = const [];
   int _detectionGeneration = 0;
   int _lastMotionUiUpdateMs = -1;
+  bool _showDiagnostics = false;
 
   CameraController? _cameraController;
   List<CameraDescription> _cameras = [];
@@ -105,6 +126,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   double _minZoomLevel = 1;
   double _maxZoomLevel = 1;
   String? _cameraControlMessage;
+  String? _focusStatusMessage;
+  Offset? _focusIndicatorPosition;
+  Timer? _focusIndicatorTimer;
   bool _isVideoRecording = false;
   bool _isVideoBusy = false;
   int _videoFramesReceived = 0;
@@ -140,7 +164,10 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     _selectedTargetLock.clear();
     _multiTargetSelection.clear();
     _faceFrameGate.reset();
+    _maskFrameGate.reset();
     _faceLandmarks = const [];
+    _latestFaceEmbeddings = const [];
+    _faceIdentityMessage = 'در حال راه‌اندازی تطبیق هویت چهره…';
     _selectedTargetName = null;
     _objectTracker.clear();
     _latestCameraFrame = null;
@@ -161,7 +188,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       if (_cameras.isEmpty) {
         setState(() {
           _cameraState =
-              const CameraSessionState.unavailable('No camera was found.');
+              const CameraSessionState.unavailable('هیچ دوربینی روی دستگاه پیدا نشد.');
         });
         return;
       }
@@ -222,7 +249,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         _cameraState = denied
             ? CameraSessionState.permissionDenied(error.description)
             : CameraSessionState.error(
-                error.description ?? 'Camera initialization failed.',
+                error.description ?? 'راه‌اندازی دوربین ناموفق بود.',
               );
       });
     } catch (error) {
@@ -279,18 +306,18 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   Future<void> _ensurePersonDetector() async {
     if (_personDetector.isReady) return;
     if (mounted) {
-      setState(() => _detectionMessage = 'Loading EfficientDet-Lite0 object model…');
+      setState(() => _detectionMessage = 'در حال بارگذاری مدل تشخیص سوژه…');
     }
     try {
       await _personDetector.initialize();
       if (!mounted) return;
       setState(() {
-        _detectionMessage = 'Live object detection is active.';
+        _detectionMessage = 'تشخیص زنده سوژه فعال است.';
       });
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        _detectionMessage = 'Object detector unavailable: $error';
+        _detectionMessage = 'تشخیص سوژه در دسترس نیست: $error';
       });
     }
   }
@@ -313,7 +340,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       });
     } catch (error) {
       if (!mounted || generation != _detectionGeneration) return;
-      setState(() => _detectionMessage = 'Camera image stream failed: $error');
+      setState(() => _detectionMessage = 'دریافت تصویر دوربین ناموفق بود: $error');
     }
   }
 
@@ -363,15 +390,15 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
           _lastMotionUiUpdateMs = nowMs;
           setState(() {
             _motionMessage = motion.isGlobalChange
-                ? 'Broad scene change • ${(motion.changedRatio * 100).round()}% of sampled pixels'
+                ? 'تغییر گسترده در صحنه • ${(motion.changedRatio * 100).round()}٪ از تصویر'
                 : motion.isMotion
-                    ? 'Visual motion detected • ${(motion.changedRatio * 100).round()}% changed'
-                    : 'No significant visual motion';
+                    ? 'حرکت در تصویر تشخیص داده شد • ${(motion.changedRatio * 100).round()}٪ تغییر'
+                    : 'حرکت قابل‌توجهی در تصویر دیده نشد';
           });
         }
       } catch (error) {
         if (mounted) {
-          setState(() => _motionMessage = 'Motion analysis unavailable: $error');
+          setState(() => _motionMessage = 'تحلیل حرکت در دسترس نیست: $error');
         }
       } finally {
         _motionFrameGate.complete();
@@ -416,6 +443,11 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     if (pendingFaces != null) await pendingFaces;
     _faceProcessing = null;
     _faceFrameGate.reset();
+    _maskFrameGate.reset();
+    _latestFaceEmbeddings = const [];
+    _faceLandmarks = const [];
+    _maskObservations = const [];
+    _faceIdentityMessage = 'هویت چهره فقط هنگام فعال بودن پیش‌نمایش دوربین بررسی می‌شود.';
   }
 
   Future<void> _processFaceFrame(
@@ -424,10 +456,67 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     int generation,
   ) async {
     try {
+      final rotation = _frameRotation(image, controller);
       final faces = await _faceLandmarkDetector.detect(
         image,
-        rotation: _frameRotation(image, controller),
+        rotation: rotation,
       );
+      List<FaceMaskObservation> maskObservations = _maskObservations;
+      String? maskErrorMessage;
+      var maskInferenceAttempted = false;
+      final maskTimestamp = _frameClock.elapsedMilliseconds;
+      if (_maskFrameGate.tryStart(maskTimestamp)) {
+        maskInferenceAttempted = true;
+        try {
+          if (!_faceMaskDetectionEngine.isInitialized) {
+            await _faceMaskDetectionEngine.initialize();
+          }
+          maskObservations = await _faceMaskDetectionEngine.detect(
+            image,
+            rotation: rotation,
+          );
+        } catch (maskError) {
+          maskObservations = const [];
+          maskErrorMessage = 'تشخیص ماسک در دسترس نیست: $maskError';
+        } finally {
+          _maskFrameGate.complete();
+        }
+      }
+      if (!mounted ||
+          generation != _detectionGeneration ||
+          !identical(controller, _cameraController)) {
+        return;
+      }
+
+      // Embedding inference is rate-limited by _faceFrameGate and runs on the
+      // package's background isolate. It uses the same rotation-corrected BGR
+      // frame for face detection and embedding extraction.
+      List<FaceEmbeddingObservation> embeddings = const [];
+      List<FaceIdentityMatch> candidates = const [];
+      String? identityErrorMessage;
+      try {
+        if (!_faceEmbeddingEngine.isInitialized) {
+          await _faceEmbeddingEngine.initialize();
+        }
+        embeddings = await _faceEmbeddingEngine.extractFromCameraImage(
+          image,
+          rotation: rotation,
+          maxDimension: 640,
+        );
+        // 0.34 is an upstream LFW benchmark threshold, not calibrated for
+        // this app's camera/population or masked faces. Treat results only as
+        // possible matches; never silently assign a verified identity.
+        // Do not surface a name when multiple faces make the match ambiguous.
+        if (embeddings.length == 1) {
+          candidates.addAll(await _faceIdentityRepository.findMatches(
+            embeddings.single.embedding,
+            threshold: 0.34,
+          ));
+        }
+      } catch (identityError) {
+        identityErrorMessage = 'تحلیل هویت در این فریم در دسترس نیست: $identityError';
+      }
+
       if (!mounted ||
           generation != _detectionGeneration ||
           !identical(controller, _cameraController)) {
@@ -439,16 +528,125 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       );
       setState(() {
         _faceLandmarks = faces;
+        _maskObservations = maskObservations;
+        _maskMessage = maskErrorMessage ??
+            (maskInferenceAttempted
+                ? maskObservations.isEmpty
+                    ? 'تشخیص ماسک آزمایشی: چهره‌ای در این فریم شناسایی نشد.'
+                    : 'تشخیص ماسک آزمایشی • ماسک: ${maskObservations.where((item) => item.status == FaceMaskStatus.mask).length} • بدون ماسک: ${maskObservations.where((item) => item.status == FaceMaskStatus.noMask).length}'
+                : _maskMessage);
+        _latestFaceEmbeddings = embeddings;
         _faceLandmarkMessage = faces.isEmpty
-            ? 'No facial landmarks in the current frame.'
-            : '${faces.length} face(s) • $pointCount landmark points';
+            ? 'در این فریم نقطه چهره‌ای شناسایی نشد.'
+            : '${faces.length} چهره • $pointCount نقطه شاخص';
+        _faceIdentityMessage = identityErrorMessage ??
+            (embeddings.isEmpty
+                ? faces.isEmpty
+                    ? 'در این فریم چهره‌ای شناسایی نشد.'
+                    : 'چهره شناسایی شد، اما الگوی تطبیق در دسترس نیست.'
+                : embeddings.length > 1
+                    ? '${embeddings.length} چهره • برای ثبت، یک چهره را انتخاب کنید؛ هنوز نامی اختصاص نیافته است.'
+                    : candidates.isEmpty
+                        ? 'چهره شناسایی شد • هویت ثبت‌شده منطبقی پیدا نشد'
+                        : 'تطبیق احتمالی: ${candidates.first.record.name} • نیازمند تأیید انسانی');
       });
     } catch (error) {
       if (mounted &&
           generation == _detectionGeneration &&
           identical(controller, _cameraController)) {
-        setState(() => _faceLandmarkMessage = 'Face landmarks unavailable: $error');
+        setState(() {
+          _faceLandmarkMessage = 'نقاط شاخص چهره در دسترس نیست: $error';
+          _latestFaceEmbeddings = const [];
+          _faceIdentityMessage = 'تحلیل هویت برای این فریم در دسترس نیست.';
+        });
       }
+    }
+  }
+
+  Future<void> _enrollCurrentFace() async {
+    if (_latestFaceEmbeddings.length != 1) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('برای ثبت، فقط یک چهره باید در تصویر باشد.')),
+      );
+      return;
+    }
+
+    final nameController = TextEditingController();
+    var consentGranted = false;
+    try {
+      final accepted = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (context, setDialogState) => AlertDialog(
+            backgroundColor: const Color(0xFF151B35),
+            title: const Text('ثبت هویت چهره'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: nameController,
+                  autofocus: true,
+                  maxLength: 40,
+                  onChanged: (_) => setDialogState(() {}),
+                  decoration: const InputDecoration(
+                    labelText: 'نام فرد',
+                    hintText: 'نامی برای شناسایی محلی',
+                  ),
+                ),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: consentGranted,
+                  onChanged: (value) => setDialogState(
+                    () => consentGranted = value ?? false,
+                  ),
+                  title: const Text(
+                    'فرد حاضر رضایت داده است الگوی بیومتریک چهره‌اش فقط روی این دستگاه ذخیره شود.',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                  controlAffinity: ListTileControlAffinity.leading,
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('انصراف'),
+              ),
+              FilledButton(
+                onPressed: consentGranted && nameController.text.trim().isNotEmpty
+                    ? () => Navigator.pop(dialogContext, true)
+                    : null,
+                child: const Text('ثبت امن'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (accepted != true || !consentGranted) return;
+
+      final observation = _latestFaceEmbeddings.single;
+      final id = 'face-${DateTime.now().microsecondsSinceEpoch}';
+      await _faceIdentityRepository.enroll(
+        id: id,
+        name: nameController.text,
+        embedding: observation.embedding,
+        consentGranted: consentGranted,
+      );
+      if (!mounted) return;
+      setState(() {
+        _faceIdentityMessage = 'هویت «${nameController.text.trim()}» با رضایت ثبت شد.';
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('الگوی چهره به‌صورت رمزگذاری‌شده ذخیره شد.')),
+      );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('ثبت هویت ناموفق بود: $error')),
+        );
+      }
+    } finally {
+      nameController.dispose();
     }
   }
 
@@ -508,8 +706,8 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         _trackedPeople = tracked;
         _detectionImageSize = imageSize;
         _detectionMessage = tracked.isEmpty
-            ? 'Live object detector active • no object detected in the latest frame.'
-            : 'Live object detector active • ${tracked.length} object(s) tracked.';
+            ? 'تشخیص زنده فعال است • در آخرین فریم سوژه‌ای دیده نشد.'
+            : 'تشخیص زنده فعال است • ${tracked.length} سوژه در حال ردیابی است.';
       });
     } catch (error) {
       if (!mounted ||
@@ -519,7 +717,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       }
       if (fromVideoRecording) _videoFrameErrors++;
       setState(() {
-        _detectionMessage = 'Detection frame failed: $error';
+        _detectionMessage = 'پردازش فریم ناموفق بود: $error';
         if (fromVideoRecording) {
           _videoMessage = 'Video frames received: $_videoFramesReceived • analyzed: $_videoFramesProcessed • errors: $_videoFrameErrors';
         }
@@ -571,6 +769,66 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     };
   }
 
+  Future<void> _focusCameraAt(Offset position, Size viewSize) async {
+    final controller = _cameraController;
+    final imageSize = _detectionImageSize;
+    if (controller == null ||
+        !controller.value.isInitialized ||
+        !_cameraState.isReady ||
+        imageSize == null) {
+      return;
+    }
+
+    // CameraController.setFocusPoint expects coordinates on the displayed,
+    // unaltered preview surface. Unlike detector hit-testing, do not mirror
+    // front-camera coordinates here; the camera backend handles sensor mapping.
+    final focusPoint = mapPreviewTapToNormalizedPoint(
+      position: position,
+      imageSize: imageSize,
+      viewSize: viewSize,
+    );
+    if (focusPoint == null) return;
+
+    _focusIndicatorTimer?.cancel();
+    if (mounted) {
+      setState(() {
+        _focusIndicatorPosition = position;
+        _focusStatusMessage = 'نقطه فوکوس انتخاب شد.';
+      });
+    }
+    _focusIndicatorTimer = Timer(const Duration(milliseconds: 1100), () {
+      if (mounted) setState(() => _focusIndicatorPosition = null);
+    });
+
+    if (!controller.value.focusPointSupported) {
+      if (mounted) {
+        setState(() {
+          _focusStatusMessage =
+              'فوکوس نقطه‌ای در این دوربین پشتیبانی نمی‌شود؛ تشخیص و قفل سوژه فعال می‌ماند.';
+        });
+      }
+      return;
+    }
+
+    try {
+      await controller.setFocusMode(FocusMode.auto);
+      await controller.setFocusPoint(focusPoint);
+      if (!mounted || !identical(controller, _cameraController)) return;
+      setState(() {
+        _focusStatusMessage = 'فوکوس خودکار روی نقطه لمس‌شده تنظیم شد.';
+      });
+    } on CameraException catch (error) {
+      if (!mounted || !identical(controller, _cameraController)) return;
+      setState(() {
+        _focusStatusMessage =
+            'فوکوس نقطه‌ای توسط سخت‌افزار/درایور رد شد: ${error.description ?? error.code}';
+      });
+    } catch (error) {
+      if (!mounted || !identical(controller, _cameraController)) return;
+      setState(() => _focusStatusMessage = 'تنظیم فوکوس انجام نشد: $error');
+    }
+  }
+
   void _selectPersonAt(Offset position, Size viewSize) {
     final imageSize = _detectionImageSize;
     final frame = _latestCameraFrame;
@@ -600,21 +858,6 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       }
     }
 
-    // Detector-backed subjects are multi-select: tapping an already selected
-    // subject toggles it off without disturbing the other selected tracks.
-    if (selectedPerson != null) {
-      final selected = _multiTargetSelection.toggle(selectedPerson);
-      _selectedTargetLock.clear();
-      _selectedTargetName = null;
-      _objectTracker.clear();
-      setState(() {
-        _detectionMessage = selected
-            ? '${_multiTargetSelection.count} سوژه انتخاب شده است.'
-            : 'انتخاب سوژه لغو شد • ${_multiTargetSelection.count} سوژه باقی مانده است.';
-      });
-      return;
-    }
-
     // Use the same inverse cover-fit transform as the preview overlay.
     // Invalid taps are ignored rather than clamped onto an image edge.
     final normalizedTap = mapPreviewTapToNormalizedPoint(
@@ -624,31 +867,75 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       mirror: isFrontCamera,
     );
     if (normalizedTap == null) return;
+
+    // Detector-backed objects remain independently multi-selectable. For
+    // vehicles, also preserve the prior tap-region lock (for example, a
+    // specific visible part of a vehicle) without replacing the track box.
+    if (selectedPerson != null) {
+      final selected = _multiTargetSelection.toggle(selectedPerson);
+      final isVehicle = isVehicleObjectCategory(
+        selectedPerson.detection.label,
+      );
+      if (selected && isVehicle) {
+        final tapRegion = createVehicleTapRegion(
+          normalizedTap: normalizedTap,
+          imageSize: imageSize,
+        );
+        final rawTarget = tapRegion == null
+            ? null
+            : _displayToRawRect(
+                tapRegion,
+                _frameRotation(frame, controller),
+              );
+        final plane = frame.planes.first;
+        final locked = rawTarget == null
+            ? null
+            : _objectTracker.select(
+                luma: plane.bytes,
+                width: frame.width,
+                height: frame.height,
+                rowStride: plane.bytesPerRow,
+                pixelStride: plane.bytesPerPixel ?? 1,
+                target: rawTarget,
+              );
+        final visualBox = locked == null
+            ? null
+            : _rawToDisplayRect(
+                locked,
+                _frameRotation(frame, controller),
+              );
+        _selectedTargetLock.select(trackId: null, box: visualBox);
+        _selectedTargetName = 'خودرو • محدوده انتخابی';
+      } else {
+        _selectedTargetLock.clear();
+        _selectedTargetName = null;
+        _objectTracker.clear();
+      }
+      setState(() {
+        _detectionMessage = !selected
+            ? 'انتخاب سوژه لغو شد • ${_multiTargetSelection.count} سوژه باقی مانده است.'
+            : isVehicle
+                ? 'خودرو انتخاب شد؛ محدوده لمس‌شده جداگانه قفل شد.'
+                : '${_multiTargetSelection.count} سوژه انتخاب شده است.';
+      });
+      return;
+    }
     final normalizedX = normalizedTap.dx;
     final normalizedY = normalizedTap.dy;
 
-    final selectedLabel = selectedPerson?.detection.label.toLowerCase();
-    // Vehicle detections cover the whole vehicle. Use the actual tapped
-    // sub-region instead, so a tap on a visible plate can lock the plate area
-    // rather than the entire car. Other recognized objects use their model box.
-    final useTapRegion = selectedPerson == null ||
-        const {'car', 'truck', 'bus', 'motorcycle'}.contains(selectedLabel);
-    final target = useTapRegion
-        ? (() {
-            final sidePixels = (imageSize.width < imageSize.height
-                    ? imageSize.width
-                    : imageSize.height) *
-                (selectedPerson == null ? 0.16 : 0.08);
-            final halfWidth = sidePixels / imageSize.width / 2;
-            final halfHeight = sidePixels / imageSize.height / 2;
-            return NormalizedRect.fromLTRB(
-              normalizedX - halfWidth,
-              normalizedY - halfHeight,
-              normalizedX + halfWidth,
-              normalizedY + halfHeight,
-            );
-          })()
-        : selectedPerson.detection.box;
+    // A tap outside a detector box selects a small image ROI.
+    final sidePixels = (imageSize.width < imageSize.height
+            ? imageSize.width
+            : imageSize.height) *
+        0.16;
+    final halfWidth = sidePixels / imageSize.width / 2;
+    final halfHeight = sidePixels / imageSize.height / 2;
+    final target = NormalizedRect.fromLTRB(
+      normalizedX - halfWidth,
+      normalizedY - halfHeight,
+      normalizedX + halfWidth,
+      normalizedY + halfHeight,
+    );
 
     final plane = frame.planes.first;
     final rawTarget = _displayToRawRect(target, _frameRotation(frame, controller));
@@ -663,20 +950,17 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     final visualBox = locked == null
         ? null
         : _rawToDisplayRect(locked, _frameRotation(frame, controller));
-    final selectedBox = selectedPerson?.detection.box ?? visualBox;
+    final selectedBox = visualBox;
+    _multiTargetSelection.clearActiveSelection();
     setState(() {
       _selectedTargetLock.select(
         trackId: null,
         box: selectedBox,
       );
-      _selectedTargetName = selectedPerson == null
-          ? 'سوژه دستی'
-          : 'سوژه ${selectedPerson.trackId}';
+      _selectedTargetName = 'سوژه دستی';
       _detectionMessage = selectedBox == null
-          ? 'Could not initialize visual lock. Tap a larger visible area.'
-          : selectedPersonId == null
-              ? 'Visual target locked. Tracking the tapped image region.'
-              : 'Detected object locked • ID $selectedPersonId.';
+          ? 'قفل تصویری برقرار نشد؛ روی بخش بزرگ‌تری از سوژه بزنید.'
+          : 'سوژه قفل شد؛ ناحیه انتخاب‌شده دنبال می‌شود.';
     });
   }
 
@@ -700,6 +984,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     var microphonePermissionGranted = false;
     String? microphoneWarning;
     var audioStarted = false;
+    var videoStartedOnPlatform = false;
     RecordingSessionPaths? session;
     try {
       final documents = await getApplicationDocumentsDirectory();
@@ -716,10 +1001,10 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         try {
           microphonePermissionGranted = await _recorder.hasPermission();
           if (!microphonePermissionGranted) {
-            microphoneWarning = 'Microphone permission denied. Video will be recorded without audio.';
+            microphoneWarning = 'مجوز میکروفون داده نشد؛ ویدئو بدون صدا ضبط می‌شود.';
           }
         } catch (error) {
-          microphoneWarning = 'Microphone unavailable. Video will continue silently: $error';
+          microphoneWarning = 'میکروفون در دسترس نیست؛ ضبط ویدئو بدون صدا ادامه می‌یابد: $error';
         }
       }
 
@@ -743,6 +1028,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
           );
         },
       );
+      videoStartedOnPlatform = true;
       final videoStartCompletedAt = DateTime.now();
       final videoStartedAt = videoStartRequestedAt.add(
         Duration(
@@ -762,6 +1048,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
           );
           final audioStartCompletedAt = DateTime.now();
           audioStarted = true;
+          _isRecording = true;
           audioStartedAt = audioStartRequestedAt.add(
             Duration(
               milliseconds:
@@ -769,7 +1056,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
             ),
           );
         } catch (error) {
-          microphoneWarning = 'Video is recording, but microphone capture failed: $error';
+          microphoneWarning = 'ویدئو در حال ضبط است، اما دریافت صدا ناموفق بود: $error';
           try {
             final partial = File(session.audioPath);
             if (await partial.exists()) await partial.delete();
@@ -793,7 +1080,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       } catch (error) {
         microphoneWarning = [
           if (microphoneWarning != null) microphoneWarning,
-          'Recording metadata could not be saved: $error',
+          'اطلاعات ضبط ذخیره نشد: $error',
         ].join(' ');
       }
 
@@ -805,24 +1092,50 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         _lastRecordingPath = audioStarted ? session?.audioPath : null;
         _videoMessage = microphoneWarning ??
             (audioStarted
-                ? 'Video and separate M4A audio are recording.'
+                ? 'ویدئو و صدای جداگانه M4A در حال ضبط هستند.'
                 : _automaticAudioRecording
-                    ? 'Video is recording without microphone audio.'
-                    : 'Video recording is active. Audio capture is disabled in settings.');
+                    ? 'ویدئو بدون صدای میکروفون در حال ضبط است.'
+                    : 'ضبط ویدئو فعال است؛ ضبط صدا در تنظیمات غیرفعال شده است.');
       });
     } catch (error) {
+      String? recoveredAudioPath;
+      DateTime? recoveredAudioStoppedAt;
       if (audioStarted) {
         try {
-          await _recorder.stop();
+          recoveredAudioPath = await _recorder.stop() ?? session?.audioPath;
+          recoveredAudioStoppedAt = DateTime.now();
         } catch (_) {
           // The recorder may already have stopped after a platform failure.
+        }
+      }
+      if (videoStartedOnPlatform && session != null) {
+        try {
+          final temporaryVideo = await controller.stopVideoRecording();
+          final recovered = await const RecordingSessionFinalizer().finalize(
+            session: session,
+            temporaryVideoPath: temporaryVideo.path,
+            audioPath: recoveredAudioPath,
+            videoStoppedAt: DateTime.now(),
+            audioStoppedAt: recoveredAudioStoppedAt,
+          );
+          _lastVideoPath = recovered.videoPath;
+          _lastAudioPath = recovered.audioPath;
+          _activeRecordingSession = null;
+          try {
+            await File(temporaryVideo.path).delete();
+          } on FileSystemException {
+            // The camera plugin may already have moved or removed its cache file.
+          }
+        } catch (recoveryError) {
+          _videoMessage = 'شروع ضبط ناموفق بود و بازیابی کامل نشد: $recoveryError';
         }
       }
       if (!mounted) return;
       setState(() {
         _isRecording = false;
         _isVideoRecording = false;
-        _videoMessage = 'Could not start video recording: $error';
+        _activeRecordingSession = null;
+        _videoMessage = 'شروع ضبط ویدئو ناموفق بود: $error';
       });
     } finally {
       if (mounted) {
@@ -852,49 +1165,28 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
           if (audioPath != null) {
             final audioFile = File(audioPath);
             if (!await audioFile.exists() || await audioFile.length() == 0) {
-              audioWarning = 'The audio file was empty or could not be verified.';
+              audioWarning = 'فایل صوتی خالی است یا اعتبار آن تأیید نشد.';
               audioPath = null;
             }
           }
         } catch (error) {
           _isRecording = false;
-          audioWarning = 'Video saved, but audio finalization failed: $error';
+          audioWarning = 'ویدئو ذخیره شد، اما نهایی‌سازی صدا ناموفق بود: $error';
         }
       }
 
       final temporaryFile = await controller.stopVideoRecording();
       await _stopPersonDetectionStream(controller: controller);
       if (session == null) {
-        throw StateError('Recording session metadata is missing.');
+        throw StateError('اطلاعات نشست ضبط پیدا نشد.');
       }
-      final savedFile = await File(temporaryFile.path).copy(session.videoPath);
-      if (!await savedFile.exists() || await savedFile.length() == 0) {
-        throw FileSystemException('Recorded video is missing or empty.', savedFile.path);
-      }
-
-      String? metadataWarning;
-      try {
-        final metadataFile = File(session.metadataPath);
-        final decodedMetadata = await metadataFile.exists()
-            ? jsonDecode(await metadataFile.readAsString())
-            : null;
-        final metadata = decodedMetadata is Map
-            ? Map<String, dynamic>.from(decodedMetadata)
-            : <String, dynamic>{};
-        metadata.addAll({
-          'recordingId': session.id,
-          'videoFile': savedFile.path,
-          'audioFile': audioPath,
-          'videoStoppedAt': DateTime.now().toIso8601String(),
-          'audioStoppedAt': audioStoppedAt?.toIso8601String(),
-          'audioStatus': audioPath == null ? 'unavailable' : 'saved',
-        });
-        await metadataFile.writeAsString(jsonEncode(metadata));
-      } catch (error) {
-        metadataWarning = 'Recording metadata could not be finalized: $error';
-      }
-
-      const galleryMessage = 'Recording saved in the in-app archive.';
+      final finalized = await const RecordingSessionFinalizer().finalize(
+        session: session,
+        temporaryVideoPath: temporaryFile.path,
+        audioPath: audioPath,
+        videoStoppedAt: DateTime.now(),
+        audioStoppedAt: audioStoppedAt,
+      );
       try {
         await File(temporaryFile.path).delete();
       } on FileSystemException {
@@ -904,24 +1196,39 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       setState(() {
         _isVideoRecording = false;
         _isRecording = false;
-        _lastVideoPath = savedFile.path;
-        _lastAudioPath = audioPath;
-        _lastRecordingPath = audioPath;
+        _lastVideoPath = finalized.videoPath;
+        _lastAudioPath = finalized.audioPath;
+        _lastRecordingPath = finalized.audioPath;
         _activeRecordingSession = null;
         _videoMessage = [
-          galleryMessage,
-          if (audioPath == null) 'Audio was not saved.' else 'Separate M4A audio saved.',
+          if (finalized.videoPath != null) 'ویدئو در آرشیو داخلی ذخیره شد.',
+          if (finalized.audioPath != null) 'فایل صوتی M4A جداگانه ذخیره شد.',
+          if (finalized.videoPath == null) 'نهایی‌سازی ویدئو ناموفق بود.',
+          if (finalized.audioPath == null) 'فایل صوتی ذخیره نشد.',
           if (audioWarning != null) audioWarning,
-          if (metadataWarning != null) metadataWarning,
         ].join(' ');
       });
     } catch (error) {
+      final session = _activeRecordingSession;
+      if (session != null) {
+        try {
+          final recovered = await const RecordingSessionFinalizer().finalize(
+            session: session,
+            audioPath: audioPath ?? _lastRecordingPath,
+            audioStoppedAt: audioStoppedAt,
+          );
+          _lastVideoPath = recovered.videoPath;
+          _lastAudioPath = recovered.audioPath;
+        } catch (_) {
+          // Keep the original failure visible; no invalid archive entry is made.
+        }
+      }
       if (!mounted) return;
       setState(() {
         _isRecording = false;
         _activeRecordingSession = null;
         if (audioPath != null) _lastAudioPath = audioPath;
-        _videoMessage = 'Could not finalize the recording: $error';
+        _videoMessage = 'نهایی‌سازی ضبط ناموفق بود: $error';
       });
     } finally {
       if (_isRecording) {
@@ -962,7 +1269,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       await controller.setZoomLevel(next);
       if (mounted) setState(() => _zoomLevel = next);
     } catch (error) {
-      if (mounted) setState(() => _cameraControlMessage = 'Zoom unavailable: $error');
+      if (mounted) setState(() => _cameraControlMessage = 'بزرگ‌نمایی در دسترس نیست: $error');
     }
   }
 
@@ -976,13 +1283,17 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       await controller.setFlashMode(next ? FlashMode.torch : FlashMode.off);
       if (mounted) setState(() { _flashEnabled = next; _cameraControlMessage = null; });
     } catch (error) {
-      if (mounted) setState(() => _cameraControlMessage = 'Flash unavailable on this camera: $error');
+      if (mounted) setState(() => _cameraControlMessage = 'فلاش این دوربین در دسترس نیست: $error');
     }
   }
 
   Future<void> _renameSelectedTarget() async {
-    if (_selectedTargetBox == null) return;
-    final controller = TextEditingController(text: _selectedTargetName ?? '');
+    final activeTrackId = _multiTargetSelection.activeTrackId;
+    if (activeTrackId == null && _selectedTargetBox == null) return;
+    final initialName = activeTrackId == null
+        ? _selectedTargetName ?? ''
+        : _multiTargetSelection.nameFor(activeTrackId) ?? '';
+    final controller = TextEditingController(text: initialName);
     final name = await showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -1010,11 +1321,26 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       ),
     );
     controller.dispose();
-    if (!mounted || name == null || name.isEmpty) return;
+    if (!mounted || name == null || name.trim().isEmpty) return;
+    final normalizedName = name.trim();
+    if (activeTrackId != null &&
+        !_multiTargetSelection.setName(activeTrackId, normalizedName)) {
+      return;
+    }
     setState(() {
-      _selectedTargetName = name;
-      _detectionMessage = 'سوژه انتخاب‌شده: $name';
+      if (activeTrackId == null) _selectedTargetName = normalizedName;
+      _detectionMessage = 'سوژه انتخاب‌شده: $normalizedName';
     });
+  }
+
+  Future<void> _openIdentityManagement() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => FaceIdentityManagementScreen(
+          repository: _faceIdentityRepository,
+        ),
+      ),
+    );
   }
 
   Future<void> _openRecordingGallery() async {
@@ -1030,7 +1356,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       );
     } catch (error) {
       if (mounted) {
-        setState(() => _videoMessage = 'Could not open recording gallery: $error');
+        setState(() => _videoMessage = 'بازکردن گالری ضبط‌ها ناموفق بود: $error');
       }
     }
   }
@@ -1047,7 +1373,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text('Camera settings', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+              const Text('تنظیمات دوربین', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
               const SizedBox(height: 18),
               Row(children: [
                 const Icon(Icons.zoom_in), const SizedBox(width: 12),
@@ -1061,19 +1387,21 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
               ]),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Torch / flash'), value: _flashEnabled,
+                title: const Text('چراغ‌قوه / فلاش'), value: _flashEnabled,
                 onChanged: (value) async { await _toggleFlash(); setSheetState(() {}); },
               ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Automatically record separate audio'),
-                subtitle: const Text('Save a matching M4A file. Applies to the next recording.'),
+                title: const Text('ضبط خودکار صدای جداگانه'),
+                subtitle: const Text('فایل صوتی M4A هم‌زمان ذخیره می‌شود؛ این گزینه از ضبط بعدی اعمال می‌شود.'),
                 value: _automaticAudioRecording,
                 onChanged: (_isVideoRecording || _isVideoBusy) ? null : (value) async {
                   await _setAutomaticAudioRecording(value);
                   setSheetState(() {});
                 },
               ),
+              if (_focusStatusMessage != null)
+                Text(_focusStatusMessage!, style: const TextStyle(color: Color(0xFF20C6C1))),
               if (_cameraControlMessage != null) Text(_cameraControlMessage!, style: const TextStyle(color: Colors.orangeAccent)),
               const SizedBox(height: 8),
               Text('Detection: ${_detectionMessage ?? 'Initializing'}', maxLines: 2, overflow: TextOverflow.ellipsis),
@@ -1109,7 +1437,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
           .writeAsString(enabled ? 'true' : 'false');
     } catch (error) {
       if (mounted) {
-        setState(() => _cameraControlMessage = 'Could not save audio setting: $error');
+        setState(() => _cameraControlMessage = 'ذخیره تنظیم صدای خودکار ناموفق بود: $error');
       }
     }
   }
@@ -1126,11 +1454,11 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text('Share recording', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+              const Text('اشتراک‌گذاری ضبط', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
               if (_lastVideoPath != null)
                 ListTile(
                   leading: const Icon(Icons.videocam_outlined),
-                  title: const Text('Video only (silent)'),
+                  title: const Text('فقط ویدئو (بدون صدا)'),
                   onTap: () {
                     Navigator.pop(sheetContext);
                     unawaited(_shareRecording(includeVideo: true, includeAudio: false));
@@ -1139,7 +1467,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
               if (_lastAudioPath != null)
                 ListTile(
                   leading: const Icon(Icons.graphic_eq),
-                  title: const Text('Audio only (M4A)'),
+                  title: const Text('فقط صدا (M4A)'),
                   onTap: () {
                     Navigator.pop(sheetContext);
                     unawaited(_shareRecording(includeVideo: false, includeAudio: true));
@@ -1148,7 +1476,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
               if (_lastVideoPath != null && _lastAudioPath != null)
                 ListTile(
                   leading: const Icon(Icons.attach_file),
-                  title: const Text('Both files together'),
+                  title: const Text('هر دو فایل با هم'),
                   onTap: () {
                     Navigator.pop(sheetContext);
                     unawaited(_shareRecording(includeVideo: true, includeAudio: true));
@@ -1175,53 +1503,89 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       files.add(XFile(_lastAudioPath!));
     }
     if (files.isEmpty) {
-      if (mounted) setState(() => _videoMessage = 'The selected recording file is not available.');
+      if (mounted) setState(() => _videoMessage = 'فایل ضبط انتخاب‌شده در دسترس نیست.');
       return;
     }
     try {
       await SharePlus.instance.share(
-        ShareParams(files: files, title: 'Share Object Lock recording'),
+        ShareParams(files: files, title: 'اشتراک‌گذاری ضبط Object Lock AI'),
       );
     } catch (error) {
-      if (mounted) setState(() => _videoMessage = 'Could not open the share sheet: $error');
+      if (mounted) setState(() => _videoMessage = 'بازکردن پنجره اشتراک‌گذاری ناموفق بود: $error');
     }
-  }
-
-  Future<void> _disposeRecorder() async {
-    if (_isRecording) {
-      try {
-        await _recorder.stop();
-      } catch (_) {
-        // The recorder may already have stopped during lifecycle teardown.
-      }
-    }
-    await _recorder.dispose();
   }
 
   Future<void> _disposeCameraResources(CameraController? controller) async {
     await _stopPersonDetectionStream(controller: controller);
-    if (controller?.value.isRecordingVideo ?? false) {
-      try {
-        await controller!.stopVideoRecording();
-      } catch (_) {
-        // The camera plugin may already have stopped during teardown.
+    try {
+      String? audioPath;
+      DateTime? audioStoppedAt;
+      if (_isRecording) {
+        try {
+          audioPath = await _recorder.stop() ?? _activeRecordingSession?.audioPath;
+          audioStoppedAt = DateTime.now();
+        } catch (_) {
+          // Preserve video even if microphone finalization fails.
+        }
+        _isRecording = false;
       }
+
+      if (controller?.value.isRecordingVideo ?? false) {
+        final temporaryVideo = await controller!.stopVideoRecording();
+        final session = _activeRecordingSession;
+        if (session != null) {
+          final finalized = await const RecordingSessionFinalizer().finalize(
+            session: session,
+            temporaryVideoPath: temporaryVideo.path,
+            audioPath: audioPath,
+            videoStoppedAt: DateTime.now(),
+            audioStoppedAt: audioStoppedAt,
+          );
+          _lastVideoPath = finalized.videoPath;
+          _lastAudioPath = finalized.audioPath;
+          _activeRecordingSession = null;
+          try {
+            await File(temporaryVideo.path).delete();
+          } on FileSystemException {
+            // The camera plugin may already have moved or removed its cache file.
+          }
+        }
+      }
+    } catch (_) {
+      // Disposal must continue even when a platform recording cannot be recovered.
+    } finally {
+      try {
+        await _recorder.dispose();
+      } catch (_) {
+        // Recorder disposal is best-effort during widget teardown.
+      }
+      await controller?.dispose();
+      await _personDetector.dispose();
+      await _faceLandmarkDetector.close();
+      await _faceEmbeddingEngine.dispose();
+      await _faceMaskDetectionEngine.dispose();
     }
-    await controller?.dispose();
-    await _personDetector.dispose();
-    await _faceLandmarkDetector.close();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _focusIndicatorTimer?.cancel();
     ++_cameraGeneration;
     final controller = _cameraController;
     _cameraController = null;
     unawaited(_cameraOperations.run(() => _disposeCameraResources(controller)));
-    unawaited(_disposeRecorder());
     super.dispose();
   }
+
+  String get _cameraStatusLabel => switch (_cameraState.status) {
+        CameraSessionStatus.idle => 'متوقف',
+        CameraSessionStatus.initializing => 'در حال راه‌اندازی',
+        CameraSessionStatus.permissionDenied => 'نیازمند مجوز',
+        CameraSessionStatus.unavailable => 'در دسترس نیست',
+        CameraSessionStatus.error => 'دارای خطا',
+        CameraSessionStatus.ready => 'آماده',
+      };
 
   Widget _buildCameraPreview() {
     final controller = _cameraController;
@@ -1232,12 +1596,12 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     final isInitializing =
         _cameraState.status == CameraSessionStatus.initializing;
     final title = switch (_cameraState.status) {
-      CameraSessionStatus.idle => 'Camera is paused',
-      CameraSessionStatus.initializing => 'Starting camera…',
-      CameraSessionStatus.permissionDenied => 'Camera permission required',
-      CameraSessionStatus.unavailable => 'Camera unavailable',
-      CameraSessionStatus.error => 'Camera could not start',
-      CameraSessionStatus.ready => 'Camera ready',
+      CameraSessionStatus.idle => 'دوربین متوقف است',
+      CameraSessionStatus.initializing => 'در حال راه‌اندازی دوربین…',
+      CameraSessionStatus.permissionDenied => 'مجوز دوربین لازم است',
+      CameraSessionStatus.unavailable => 'دوربین در دسترس نیست',
+      CameraSessionStatus.error => 'راه‌اندازی دوربین ناموفق بود',
+      CameraSessionStatus.ready => 'دوربین آماده است',
     };
 
     return LayoutBuilder(
@@ -1295,7 +1659,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                     TextButton.icon(
                       onPressed: () => unawaited(_initializeCamera()),
                       icon: const Icon(Icons.refresh, size: 16),
-                      label: const Text('Retry'),
+                      label: const Text('تلاش دوباره'),
                       style: TextButton.styleFrom(
                         visualDensity: VisualDensity.compact,
                         padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -1306,7 +1670,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                     FilledButton.icon(
                       onPressed: () => unawaited(_initializeCamera()),
                       icon: const Icon(Icons.refresh),
-                      label: const Text('Retry camera'),
+                      label: const Text('راه‌اندازی دوباره دوربین'),
                     ),
                 ],
               ],
@@ -1366,11 +1730,51 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
               child: LayoutBuilder(
                 builder: (context, constraints) => GestureDetector(
                   behavior: HitTestBehavior.opaque,
-                  onTapUp: (details) => _selectPersonAt(details.localPosition, constraints.biggest),
+                  onTapUp: (details) {
+                    unawaited(_focusCameraAt(
+                      details.localPosition,
+                      constraints.biggest,
+                    ));
+                    _selectPersonAt(
+                      details.localPosition,
+                      constraints.biggest,
+                    );
+                  },
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
                       _buildCameraPreview(),
+                      if (_focusIndicatorPosition case final focusPosition?)
+                        Positioned(
+                          left: focusPosition.dx - 25,
+                          top: focusPosition.dy - 25,
+                          child: IgnorePointer(
+                            child: Container(
+                              width: 50,
+                              height: 50,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: const Color(0xFFE5B982),
+                                  width: 2,
+                                ),
+                                boxShadow: const [
+                                  BoxShadow(
+                                    color: Color(0x88654320),
+                                    blurRadius: 10,
+                                  ),
+                                ],
+                              ),
+                              child: const Center(
+                                child: Icon(
+                                  Icons.center_focus_strong,
+                                  size: 22,
+                                  color: Color(0xFFE5B982),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                       if (_cameraState.isReady && _detectionImageSize != null)
                         Positioned.fill(
                           child: IgnorePointer(
@@ -1381,6 +1785,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                                 mirror: _cameras.isNotEmpty && _cameras[_activeCameraIndex].lensDirection == CameraLensDirection.front,
                                 selectedTrackIds: _multiTargetSelection.selectedTrackIds,
                                 selectedTrackBoxes: _multiTargetSelection.boxes,
+                                selectedTrackNames: _multiTargetSelection.names,
                                 lostTrackIds: _multiTargetSelection.lostTrackIds,
                                 selectedTargetBox: _selectedTargetBox,
                                 targetTrackingLost: _targetTrackingLost,
@@ -1421,19 +1826,25 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                         ),
                         const SizedBox(width: 10),
                         _glassIconButton(
-                          icon: Icons.cameraswitch, tooltip: 'Switch camera',
+                          icon: Icons.cameraswitch, tooltip: 'تعویض دوربین',
                           onPressed: _cameras.length > 1 && _cameraState.isReady && !_isVideoRecording ? _switchCamera : null,
                         ),
                         const SizedBox(width: 8),
                         _glassIconButton(
-                          icon: Icons.settings, tooltip: 'Camera settings',
+                          icon: Icons.settings, tooltip: 'تنظیمات دوربین',
                           onPressed: _cameraState.isReady ? _showCameraSettings : null,
                         ),
                         const SizedBox(width: 8),
                         _glassIconButton(
                           icon: Icons.video_library_outlined,
-                          tooltip: 'Recording gallery',
+                          tooltip: 'گالری ضبط‌ها',
                           onPressed: _openRecordingGallery,
+                        ),
+                        const SizedBox(width: 8),
+                        _glassIconButton(
+                          icon: Icons.face_6_outlined,
+                          tooltip: 'مدیریت هویت‌های ثبت‌شده',
+                          onPressed: _openIdentityManagement,
                         ),
                       ],
                     ),
@@ -1449,7 +1860,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                   child: Row(mainAxisSize: MainAxisSize.min, children: [
                     Icon(Icons.circle, size: 8, color: _cameraState.isReady ? Colors.greenAccent : Colors.orangeAccent),
                     const SizedBox(width: 7),
-                    Text(_cameraState.isReady ? 'LIVE' : 'CAMERA ${_cameraState.status.name.toUpperCase()}',
+                    Text(_cameraState.isReady ? 'زنده' : 'دوربین: $_cameraStatusLabel',
                         style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
                   ]),
                 ),
@@ -1463,18 +1874,28 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                 child: Padding(
                   padding: const EdgeInsets.only(bottom: 10),
                   child: _glassPanel(
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxHeight: MediaQuery.sizeOf(context).height * 0.62,
+                      ),
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
                         children: [
                           Row(children: [
                             Expanded(child: Text(
-                              _detectionMessage ?? 'Object detection is initializing.',
+                              _detectionMessage ?? 'راه‌اندازی تشخیص سوژه…',
                               maxLines: 1, overflow: TextOverflow.ellipsis,
                               style: const TextStyle(fontSize: 11, color: Colors.white70),
                             )),
-                            if (_selectedTargetBox != null)
+                            IconButton(
+                              tooltip: _showDiagnostics ? 'پنهان‌کردن وضعیت تحلیل' : 'نمایش وضعیت تحلیل',
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () => setState(() => _showDiagnostics = !_showDiagnostics),
+                              icon: Icon(_showDiagnostics ? Icons.expand_less : Icons.tune, size: 18, color: const Color(0xFF20C6C1)),
+                            ),
+                            if (_selectedTargetBox != null || _multiTargetSelection.activeTrackId != null)
                               IconButton(
                                 tooltip: 'نام‌گذاری سوژه',
                                 visualDensity: VisualDensity.compact,
@@ -1517,6 +1938,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                                 ],
                               ),
                             ),
+                          if (_showDiagnostics) ...[
                           Padding(
                             padding: const EdgeInsets.only(top: 3, bottom: 8),
                             child: Align(
@@ -1530,7 +1952,15 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                             ),
                           ),
                           Padding(
-                            padding: const EdgeInsets.only(top: 1, bottom: 6),
+                            padding: const EdgeInsets.only(top: 1),
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: Text(_maskMessage, maxLines: 1, overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 10, color: Colors.white54)),
+                            ),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.only(top: 1),
                             child: Align(
                               alignment: Alignment.centerLeft,
                               child: Text(
@@ -1542,26 +1972,46 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                             ),
                           ),
                           Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  _faceIdentityMessage,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 10, color: Colors.white70),
+                                ),
+                              ),
+                              TextButton.icon(
+                                onPressed: _latestFaceEmbeddings.length == 1
+                                    ? _enrollCurrentFace
+                                    : null,
+                                icon: const Icon(Icons.person_add_alt_1, size: 15),
+                                label: const Text('ثبت چهره', style: TextStyle(fontSize: 11)),
+                              ),
+                            ],
+                          ),
+                          ],
+                          Row(
                             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                             children: [
                               _glassIconButton(
                                 icon: _flashEnabled ? Icons.flash_on : Icons.flash_off,
-                                tooltip: _flashEnabled ? 'Turn flash off' : 'Turn flash on',
+                                tooltip: _flashEnabled ? 'خاموش‌کردن فلاش' : 'روشن‌کردن فلاش',
                                 onPressed: _cameraState.isReady ? _toggleFlash : null,
                                 color: _flashEnabled ? const Color(0xFFE5B982) : null,
                               ),
                               _glassIconButton(
-                                icon: Icons.zoom_out, tooltip: 'Zoom out',
+                                icon: Icons.zoom_out, tooltip: 'کاهش بزرگ‌نمایی',
                                 onPressed: _zoomLevel > _minZoomLevel ? () => _stepZoom(-0.5) : null,
                               ),
                               _glassIconButton(
                                 icon: _isVideoRecording ? Icons.stop : Icons.fiber_manual_record,
-                                tooltip: _isVideoRecording ? 'Stop video' : 'Start video',
+                                tooltip: _isVideoRecording ? 'توقف ضبط ویدئو' : 'شروع ضبط ویدئو',
                                 onPressed: _isVideoBusy || !_cameraState.isReady ? null : (_isVideoRecording ? _stopVideoRecording : _startVideoRecording),
                                 color: Colors.redAccent, prominent: true,
                               ),
                               _glassIconButton(
-                                icon: Icons.zoom_in, tooltip: 'Zoom in',
+                                icon: Icons.zoom_in, tooltip: 'افزایش بزرگ‌نمایی',
                                 onPressed: _zoomLevel < _maxZoomLevel ? () => _stepZoom(0.5) : null,
                               ),
                             ],
@@ -1573,7 +2023,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                               child: OutlinedButton.icon(
                                 onPressed: _showShareOptions,
                                 icon: const Icon(Icons.share_outlined, size: 18),
-                                label: const Text('Share saved recording'),
+                                label: const Text('اشتراک‌گذاری ضبط ذخیره‌شده'),
                                 style: OutlinedButton.styleFrom(
                                   foregroundColor: Colors.white,
                                   side: BorderSide(color: Colors.white.withValues(alpha: 0.24)),
@@ -1594,7 +2044,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                             Padding(
                               padding: const EdgeInsets.only(top: 5),
                               child: Text(
-                                'Frames: $_videoFramesReceived  •  analyzed: $_videoFramesProcessed  •  errors: $_videoFrameErrors',
+                                'فریم دریافتی: $_videoFramesReceived  •  پردازش‌شده: $_videoFramesProcessed  •  خطا: $_videoFrameErrors',
                                 style: const TextStyle(fontSize: 10, color: Colors.white60),
                               ),
                             ),
@@ -1603,14 +2053,15 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                               padding: const EdgeInsets.only(top: 4),
                               child: Text(
                                 _lastVideoPath != null && _lastAudioPath != null
-                                    ? 'Silent video + separate M4A saved'
+                                    ? 'ویدئوی بی‌صدا و فایل صوتی جداگانه ذخیره شدند'
                                     : _lastVideoPath != null
-                                        ? 'Silent video saved'
-                                        : 'Separate M4A audio saved',
+                                        ? 'ویدئوی بی‌صدا ذخیره شد'
+                                        : 'فایل صوتی M4A جداگانه ذخیره شد',
                                 style: const TextStyle(fontSize: 10, color: Colors.white60),
                               ),
                             ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                     radius: BorderRadius.circular(26),

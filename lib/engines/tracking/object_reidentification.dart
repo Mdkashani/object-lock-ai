@@ -176,6 +176,24 @@ class ObjectReidentificationGallery {
     }
   }
 
+  /// Refreshes a remembered object's evidence while its live track is visible.
+  void refresh({
+    required String identityKey,
+    required ObjectAppearanceSignature signature,
+    required int timestampMs,
+  }) {
+    final memory = _memories[identityKey];
+    if (memory == null) return;
+    if (timestampMs < memory.lastSeenMs) {
+      throw ArgumentError('Object gallery timestamps must be monotonic.');
+    }
+    memory.lastSeenMs = timestampMs;
+    memory.signatures.add(signature);
+    if (memory.signatures.length > maximumSamplesPerObject) {
+      memory.signatures.removeAt(0);
+    }
+  }
+
   ObjectIdentityMatch? match({
     required String label,
     required ObjectAppearanceSignature signature,
@@ -209,6 +227,11 @@ class ObjectReidentificationGallery {
         ranked.first.similarity - ranked[1].similarity < minimumMargin) {
       return null;
     }
+    refresh(
+      identityKey: ranked.first.identityKey,
+      signature: signature,
+      timestampMs: timestampMs,
+    );
     return ranked.first;
   }
 

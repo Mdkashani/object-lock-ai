@@ -24,26 +24,26 @@ def add_arm64_abi_filter(source: str, *, kotlin_dsl: bool) -> str:
         raise ValueError("Could not find defaultConfig opening brace")
     closing_brace = _matching_brace(source, opening_brace)
 
-    indent_match = source[opening_brace + 1:closing_brace]
-    lines = indent_match.splitlines()
-    child_indent = "        "
-    for line in lines:
-        stripped = line.lstrip()
-        if stripped and not stripped.startswith("//"):
-            child_indent = line[:len(line) - len(stripped)]
-            break
+    # Insert at the start of the closing-brace line. Inserting immediately
+    # before the brace leaves its indentation in front of the new block and
+    # produces malformed Gradle formatting.
+    line_start = source.rfind("\\n", 0, closing_brace) + 1
+    closing_indent = source[line_start:closing_brace]
+    if closing_indent.strip():
+        raise ValueError("defaultConfig closing brace must be on its own line")
+    child_indent = closing_indent + "    "
     nested_indent = child_indent + "    "
 
     if kotlin_dsl:
         block = (
-            f"\n{child_indent}ndk {{\n"
-            f'{nested_indent}abiFilters += listOf("arm64-v8a")\n'
-            f"{child_indent}}}\n"
+            f'{child_indent}ndk {{\\n'
+            f'{nested_indent}abiFilters += listOf("arm64-v8a")\\n'
+            f"{child_indent}}}\\n"
         )
     else:
         block = (
-            f"\n{child_indent}ndk {{\n"
-            f'{nested_indent}abiFilters "arm64-v8a"\n'
-            f"{child_indent}}}\n"
+            f"{child_indent}ndk {{\\n"
+            f'{nested_indent}abiFilters "arm64-v8a"\\n'
+            f"{child_indent}}}\\n"
         )
-    return source[:closing_brace] + block + source[closing_brace:]
+    return source[:line_start] + block + source[line_start:]

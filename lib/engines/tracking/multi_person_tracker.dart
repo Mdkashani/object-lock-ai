@@ -81,7 +81,7 @@ class MultiPersonTracker {
     this.highConfidenceThreshold = 0.5,
     this.lowConfidenceThreshold = 0.1,
     this.smoothingFactor = 0.72,
-    this.maxTrackAge = const Duration(milliseconds: 1200),
+    this.maxTrackAge = const Duration(seconds: 8),
   }) {
     if (!minimumIou.isFinite || minimumIou < 0 || minimumIou > 1) {
       throw ArgumentError.value(minimumIou, 'minimumIou', 'Must be in [0, 1].');
@@ -112,6 +112,9 @@ class MultiPersonTracker {
   int? _lastTimestampMs;
 
   int get activeTrackCount => _tracks.length;
+
+  /// IDs retained for association, including temporarily missing subjects.
+  Set<int> get activeTrackIds => Set.unmodifiable(_tracks.keys);
 
   /// Associates detections from one frame with existing tracks.
   ///

@@ -38,10 +38,10 @@ class ObjectAppearanceSignature {
       throw ArgumentError('Invalid luma frame or object region.');
     }
 
-    final left = (region.left * width).floor().clamp(0, width - 1);
-    final top = (region.top * height).floor().clamp(0, height - 1);
-    final right = (region.right * width).ceil().clamp(left + 1, width);
-    final bottom = (region.bottom * height).ceil().clamp(top + 1, height);
+    final left = (region.left * width).floor().clamp(0, width - 1).toInt();
+    final top = (region.top * height).floor().clamp(0, height - 1).toInt();
+    final right = (region.right * width).ceil().clamp(left + 1, width).toInt();
+    final bottom = (region.bottom * height).ceil().clamp(top + 1, height).toInt();
     final samples = Float32List(gridSize * gridSize);
     var mean = 0.0;
     var index = 0;

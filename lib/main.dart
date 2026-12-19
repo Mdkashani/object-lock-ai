@@ -19,6 +19,8 @@ import 'engines/identity/face_embedding_engine.dart';
 import 'engines/identity/face_identity_repository.dart';
 import 'engines/motion/motion_analyzer.dart';
 import 'engines/tracking/multi_person_tracker.dart';
+import 'core/geometry/normalized_rect.dart';
+import 'features/tracking/object_reidentification.dart';
 import 'features/live_camera/camera_session_state.dart';
 import 'features/live_camera/camera_operation_queue.dart';
 import 'features/live_camera/camera_lifecycle_policy.dart';
@@ -26,6 +28,7 @@ import 'features/live_camera/frame_processing_gate.dart';
 import 'features/live_camera/person_overlay_painter.dart';
 import 'features/live_camera/person_selection.dart';
 import 'features/live_camera/face_track_identity_association.dart';
+import 'features/live_camera/face_match_stability_gate.dart';
 import 'features/live_camera/recording_session_paths.dart';
 import 'features/recordings/recording_gallery_screen.dart';
 import 'features/identity/face_identity_management_screen.dart';
@@ -81,6 +84,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     minimumInterval: const Duration(milliseconds: 1000),
   );
   final MultiPersonTracker _personTracker = MultiPersonTracker();
+  final FaceMatchStabilityGate _faceMatchStabilityGate =
+      FaceMatchStabilityGate(minimumConsecutiveFrames: 3);
+  final Map<int, String> _namedObjectIdentityKeys = {};
   final FrameProcessingGate _frameGate = FrameProcessingGate();
   final FrameProcessingGate _motionFrameGate = FrameProcessingGate(
     minimumInterval: const Duration(milliseconds: 400),
@@ -160,6 +166,8 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     _multiTargetSelection.clear();
     _recognizedTrackNames.clear();
     _trackIdentityIds.clear();
+    _namedObjectIdentityKeys.clear();
+    _faceMatchStabilityGate.clear();
     _faceFrameGate.reset();
     _maskFrameGate.reset();
     _faceLandmarks = const [];
@@ -473,7 +481,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         }
       }
       if (!mounted || generation != _detectionGeneration ||
-          !identical(controller, _cameraController)) return;
+          !identical(controller, _cameraController)) {
+        return;
+      }
 
       List<FaceEmbeddingObservation> embeddings = const [];
       String? identityErrorMessage;
@@ -507,7 +517,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
             observation.embedding,
             threshold: 0.34,
           );
-          if (matches.isEmpty) continue;
+          if (matches.isEmpty) {
+            continue;
+          }
           for (final match in matches) {
             identityCandidates.add(FaceTrackIdentityCandidate(
               trackId: trackId,
@@ -523,14 +535,36 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       if (!mounted || generation != _detectionGeneration ||
           !identical(controller, _cameraController)) return;
 
-      final resolved = resolveUniqueFaceTrackIdentities(identityCandidates);
+      final resolved = resolveUniqueFaceTrackIdentities(
+        identityCandidates,
+        minimumAmbiguityMargin: 0.08,
+      );
+      final resolvedTrackIds = resolved.keys.toSet();
+      for (final track in _trackedPeople.where(
+        (item) => item.detection.label.toLowerCase() == 'person',
+      )) {
+        if (!resolvedTrackIds.contains(track.trackId)) {
+          _faceMatchStabilityGate.markMissing(track.trackId);
+        }
+      }
+      final faceEvidenceTimestamp = _frameClock.elapsedMilliseconds;
       for (final entry in resolved.entries) {
         final nextTrack = _trackedPeople.where((track) => track.trackId == entry.key);
         if (nextTrack.isEmpty) continue;
         final candidate = entry.value;
+        if (_trackIdentityIds[entry.key] != candidate.identityId &&
+            !_faceMatchStabilityGate.observe(
+              trackId: entry.key,
+              identityId: candidate.identityId,
+              timestampMs: faceEvidenceTimestamp,
+            )) {
+          continue;
+        }
         for (final previous in _trackIdentityIds.entries.toList()) {
           if (previous.value != candidate.identityId ||
-              previous.key == entry.key) continue;
+              previous.key == entry.key) {
+            continue;
+          }
           _multiTargetSelection.rebindLostTrack(
             previousTrackId: previous.key,
             nextTrackId: entry.key,
@@ -540,7 +574,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
           _recognizedTrackNames.remove(previous.key);
         }
         _trackIdentityIds[entry.key] = candidate.identityId;
-        _recognizedTrackNames[entry.key] = 'احتمالاً ${candidate.displayName}';
+        _recognizedTrackNames[entry.key] = candidate.displayName;
       }
 
       final pointCount = faces.fold<int>(
@@ -689,6 +723,53 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     }
   }
 
+  ObjectAppearanceSignature? _appearanceForDetection({
+    required CameraImage image,
+    required CameraFrameRotation? rotation,
+    required NormalizedRect region,
+    required Uint8List luma,
+    required int rowStride,
+    required int pixelStride,
+  }) {
+    var sourceRegion = region;
+    if (rotation == CameraFrameRotation.cw90) {
+      sourceRegion = NormalizedRect.fromLTRB(
+        region.top,
+        1 - region.right,
+        region.bottom,
+        1 - region.left,
+      );
+    } else if (rotation == CameraFrameRotation.cw180) {
+      sourceRegion = NormalizedRect.fromLTRB(
+        1 - region.right,
+        1 - region.bottom,
+        1 - region.left,
+        1 - region.top,
+      );
+    } else if (rotation == CameraFrameRotation.cw270) {
+      sourceRegion = NormalizedRect.fromLTRB(
+        1 - region.bottom,
+        region.left,
+        1 - region.top,
+        region.right,
+      );
+    }
+    try {
+      return ObjectAppearanceSignature.fromLuma(
+        luma: luma,
+        width: image.width,
+        height: image.height,
+        rowStride: rowStride,
+        pixelStride: pixelStride,
+        region: sourceRegion,
+      );
+    } on ArgumentError {
+      return null;
+    } on StateError {
+      return null;
+    }
+  }
+
   Future<void> _processPersonFrame(
     CameraImage image,
     CameraController controller,
@@ -703,7 +784,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         rotation: rotation,
         maxDim: 640,
       );
-      final detections = await _personDetector.detect(
+      final rawDetections = await _personDetector.detect(
         image,
         rotation: rotation,
       );
@@ -713,15 +794,56 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         return;
       }
 
+      final lumaPlane = image.planes.first;
+      final detections = rawDetections.map((detection) {
+        if (detection.label.toLowerCase() == 'person') return detection;
+        final appearance = _appearanceForDetection(
+          image: image,
+          rotation: rotation,
+          region: detection.box,
+          luma: lumaPlane.bytes,
+          rowStride: lumaPlane.bytesPerRow,
+          pixelStride: lumaPlane.bytesPerPixel ?? 1,
+        );
+        return PersonDetection(
+          box: detection.box,
+          confidence: detection.confidence,
+          label: detection.label,
+          appearance: appearance,
+        );
+      }).toList(growable: false);
+      final frameTimestamp = _frameClock.elapsedMilliseconds;
       final tracked = _personTracker.update(
         detections,
-        timestampMs: _frameClock.elapsedMilliseconds,
+        timestampMs: frameTimestamp,
       );
       // Keep tap hit-testing and detection boxes tied to the same analyzed frame.
       if (fromVideoRecording) _videoFramesProcessed++;
 
       // Every selected detector subject follows its own track ID independently.
       _multiTargetSelection.updateFromTracks(tracked);
+      for (final current in tracked) {
+        final identityKey = current.identityKey;
+        if (identityKey == null ||
+            current.detection.label.toLowerCase() == 'person') {
+          continue;
+        }
+        final previousTracks = _namedObjectIdentityKeys.entries
+            .where((entry) =>
+                entry.value == identityKey && entry.key != current.trackId)
+            .toList(growable: false);
+        for (final previous in previousTracks) {
+          final rebound = _multiTargetSelection.rebindLostTrack(
+            previousTrackId: previous.key,
+            nextTrackId: current.trackId,
+            nextBox: current.detection.box,
+          );
+          if (rebound) {
+            _namedObjectIdentityKeys.remove(previous.key);
+            _namedObjectIdentityKeys[current.trackId] = identityKey;
+          }
+        }
+      }
       final retainedTrackIds = <int>{
         ..._personTracker.activeTrackIds,
         ..._multiTargetSelection.lostTrackIds,
@@ -730,6 +852,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         (trackId, _) => !retainedTrackIds.contains(trackId),
       );
       _trackIdentityIds.removeWhere(
+        (trackId, _) => !retainedTrackIds.contains(trackId),
+      );
+      _namedObjectIdentityKeys.removeWhere(
         (trackId, _) => !retainedTrackIds.contains(trackId),
       );
 
@@ -1226,6 +1351,17 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       if (track.trackId == activeTrackId) {
         selectedTrack = track;
         break;
+      }
+    }
+    if (selectedTrack != null &&
+        selectedTrack.detection.label.toLowerCase() != 'person') {
+      final identityKey = _personTracker.rememberIdentity(
+        trackId: activeTrackId,
+        displayName: normalizedName,
+        timestampMs: _frameClock.elapsedMilliseconds,
+      );
+      if (identityKey != null) {
+        _namedObjectIdentityKeys[activeTrackId] = identityKey;
       }
     }
     setState(() => _detectionMessage = 'سوژه انتخاب‌شده: $normalizedName');

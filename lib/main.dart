@@ -779,13 +779,13 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       return;
     }
 
-    final isFrontCamera = controller.description.lensDirection ==
-        CameraLensDirection.front;
+    // CameraController.setFocusPoint expects coordinates on the displayed,
+    // unaltered preview surface. Unlike detector hit-testing, do not mirror
+    // front-camera coordinates here; the camera backend handles sensor mapping.
     final focusPoint = mapPreviewTapToNormalizedPoint(
       position: position,
       imageSize: imageSize,
       viewSize: viewSize,
-      mirror: isFrontCamera,
     );
     if (focusPoint == null) return;
 

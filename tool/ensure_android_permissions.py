@@ -2,8 +2,6 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 import re
 
-from android_abi import add_arm64_abi_filter
-
 manifest = Path("android/app/src/main/AndroidManifest.xml")
 if not manifest.exists():
     raise SystemExit(f"Android manifest not found: {manifest}")
@@ -90,10 +88,7 @@ else:
 if replacements != 1:
     raise SystemExit("Could not safely set Android minSdk to 24 in generated Gradle file.")
 
-# Flutter's --target-platform flag selects the engine build, but Gradle can
-# still package native libraries from transitive plugins for other ABIs.
-updated = add_arm64_abi_filter(
-    updated,
-    kotlin_dsl=gradle_file.suffix == ".kts",
-)
+# ABI-specific packaging is configured by the CI build's --split-per-abi
+# option. Do not combine it with NDK abiFilters: Android Gradle rejects the
+# combination when both filters target the same ABI.
 gradle_file.write_text(updated, encoding="utf-8")

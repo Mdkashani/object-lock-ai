@@ -1,5 +1,5 @@
 import '../../core/geometry/normalized_rect.dart';
-import '../../features/tracking/object_reidentification.dart';
+import 'object_reidentification.dart';
 
 /// One object detection emitted by any detector backend.
 ///
@@ -80,10 +80,9 @@ class _Track {
 
 /// Detector-agnostic, single-camera multi-object tracker based on IoU.
 ///
-/// This is a lightweight association baseline adapted from the bounding-box
-/// association approach in stefano-code/MultiPoseEstimation (MIT). It does
-/// not perform appearance-based re-identification or prove real-world
-/// identity. IDs are temporary and reset when this tracker is reset.
+/// This tracker uses IoU for short-term association and an appearance gallery
+/// for re-identifying manually named non-face objects. A visual match is a
+/// candidate, not proof of real-world identity. Track IDs remain temporary.
 class MultiPersonTracker {
   MultiPersonTracker({
     this.minimumIou = 0.25,

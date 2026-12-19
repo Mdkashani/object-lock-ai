@@ -17,16 +17,15 @@ import 'engines/detection/face_landmark_detector.dart';
 import 'engines/detection/face_mask_detection_engine.dart';
 import 'engines/identity/face_embedding_engine.dart';
 import 'engines/identity/face_identity_repository.dart';
-import 'core/geometry/normalized_rect.dart';
 import 'engines/motion/motion_analyzer.dart';
 import 'engines/tracking/multi_person_tracker.dart';
-import 'engines/tracking/template_object_tracker.dart';
 import 'features/live_camera/camera_session_state.dart';
 import 'features/live_camera/camera_operation_queue.dart';
 import 'features/live_camera/camera_lifecycle_policy.dart';
 import 'features/live_camera/frame_processing_gate.dart';
 import 'features/live_camera/person_overlay_painter.dart';
 import 'features/live_camera/person_selection.dart';
+import 'features/live_camera/face_track_identity_association.dart';
 import 'features/live_camera/recording_session_paths.dart';
 import 'features/recordings/recording_gallery_screen.dart';
 import 'features/identity/face_identity_management_screen.dart';
@@ -72,19 +71,19 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   final FaceLandmarkDetector _faceLandmarkDetector = FaceLandmarkDetector();
   final FaceMaskDetectionEngine _faceMaskDetectionEngine = FaceMaskDetectionEngine();
   final FrameProcessingGate _maskFrameGate = FrameProcessingGate(
-    minimumInterval: const Duration(milliseconds: 800),
+    minimumInterval: const Duration(milliseconds: 1600),
   );
   final FaceEmbeddingEngine _faceEmbeddingEngine = FaceEmbeddingEngine();
   final FaceIdentityRepository _faceIdentityRepository =
       FaceIdentityRepository(storage: FlutterSecureStringStore());
   final FrameProcessingGate _faceFrameGate = FrameProcessingGate(
-    minimumInterval: const Duration(milliseconds: 400),
+    // Keep the expensive face/mask pipeline from starving object tracking.
+    minimumInterval: const Duration(milliseconds: 1000),
   );
   final MultiPersonTracker _personTracker = MultiPersonTracker();
-  final TemplateObjectTracker _objectTracker = TemplateObjectTracker();
   final FrameProcessingGate _frameGate = FrameProcessingGate();
   final FrameProcessingGate _motionFrameGate = FrameProcessingGate(
-    minimumInterval: const Duration(milliseconds: 150),
+    minimumInterval: const Duration(milliseconds: 400),
   );
   final MotionAnalyzer _motionAnalyzer = MotionAnalyzer();
   final Stopwatch _frameClock = Stopwatch()..start();
@@ -93,11 +92,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   Future<void>? _faceProcessing;
   List<FaceLandmarkObservation> _faceLandmarks = const [];
   List<TrackedPerson> _trackedPeople = const [];
-  final SelectedTargetLock _selectedTargetLock = SelectedTargetLock();
   final MultiTargetSelection _multiTargetSelection = MultiTargetSelection();
-  String? _selectedTargetName;
-  NormalizedRect? get _selectedTargetBox => _selectedTargetLock.box;
-  bool get _targetTrackingLost => _selectedTargetLock.isLost;
+  final Map<int, String> _recognizedTrackNames = {};
+  final Map<int, String> _trackIdentityIds = {};
   CameraImage? _latestCameraFrame;
   Size? _detectionImageSize;
   String? _detectionMessage = 'در حال آماده‌سازی تشخیص سوژه…';
@@ -161,15 +158,15 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     _motionFrameGate.reset();
     _lastMotionUiUpdateMs = -1;
     _trackedPeople = const [];
-    _selectedTargetLock.clear();
     _multiTargetSelection.clear();
+    _recognizedTrackNames.clear();
+    _trackIdentityIds.clear();
     _faceFrameGate.reset();
     _maskFrameGate.reset();
     _faceLandmarks = const [];
     _latestFaceEmbeddings = const [];
     _faceIdentityMessage = 'در حال راه‌اندازی تطبیق هویت چهره…';
     _selectedTargetName = null;
-    _objectTracker.clear();
     _latestCameraFrame = null;
     _detectionImageSize = null;
     if (!mounted || generation != _cameraGeneration) return;
@@ -457,15 +454,11 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   ) async {
     try {
       final rotation = _frameRotation(image, controller);
-      final faces = await _faceLandmarkDetector.detect(
-        image,
-        rotation: rotation,
-      );
+      final faces = await _faceLandmarkDetector.detect(image, rotation: rotation);
       List<FaceMaskObservation> maskObservations = _maskObservations;
       String? maskErrorMessage;
       var maskInferenceAttempted = false;
-      final maskTimestamp = _frameClock.elapsedMilliseconds;
-      if (_maskFrameGate.tryStart(maskTimestamp)) {
+      if (_maskFrameGate.tryStart(_frameClock.elapsedMilliseconds)) {
         maskInferenceAttempted = true;
         try {
           if (!_faceMaskDetectionEngine.isInitialized) {
@@ -482,18 +475,12 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
           _maskFrameGate.complete();
         }
       }
-      if (!mounted ||
-          generation != _detectionGeneration ||
-          !identical(controller, _cameraController)) {
-        return;
-      }
+      if (!mounted || generation != _detectionGeneration ||
+          !identical(controller, _cameraController)) return;
 
-      // Embedding inference is rate-limited by _faceFrameGate and runs on the
-      // package's background isolate. It uses the same rotation-corrected BGR
-      // frame for face detection and embedding extraction.
       List<FaceEmbeddingObservation> embeddings = const [];
-      List<FaceIdentityMatch> candidates = const [];
       String? identityErrorMessage;
+      final identityCandidates = <FaceTrackIdentityCandidate>[];
       try {
         if (!_faceEmbeddingEngine.isInitialized) {
           await _faceEmbeddingEngine.initialize();
@@ -503,28 +490,64 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
           rotation: rotation,
           maxDimension: 640,
         );
-        // 0.34 is an upstream LFW benchmark threshold, not calibrated for
-        // this app's camera/population or masked faces. Treat results only as
-        // possible matches; never silently assign a verified identity.
-        // Do not surface a name when multiple faces make the match ambiguous.
-        if (embeddings.length == 1) {
-          candidates.addAll(await _faceIdentityRepository.findMatches(
-            embeddings.single.embedding,
+        final imageSize = detectionSize(
+          width: image.width,
+          height: image.height,
+          rotation: rotation,
+          maxDim: 640,
+        );
+        final personTracks = _trackedPeople
+            .where((track) => track.detection.label.toLowerCase() == 'person')
+            .toList(growable: false);
+        for (final observation in embeddings) {
+          final trackId = associateFaceToTrack(
+            faceBounds: observation.bounds,
+            imageSize: imageSize,
+            tracks: personTracks,
+          );
+          if (trackId == null) continue;
+          final matches = await _faceIdentityRepository.findMatches(
+            observation.embedding,
             threshold: 0.34,
+          );
+          if (matches.isEmpty) continue;
+          identityCandidates.add(FaceTrackIdentityCandidate(
+            trackId: trackId,
+            identityId: matches.first.record.id,
+            displayName: matches.first.record.name,
+            similarity: matches.first.similarity,
           ));
         }
       } catch (identityError) {
         identityErrorMessage = 'تحلیل هویت در این فریم در دسترس نیست: $identityError';
       }
+      if (!mounted || generation != _detectionGeneration ||
+          !identical(controller, _cameraController)) return;
 
-      if (!mounted ||
-          generation != _detectionGeneration ||
-          !identical(controller, _cameraController)) {
-        return;
+      final resolved = resolveUniqueFaceTrackIdentities(identityCandidates);
+      final activeTrackIds = _personTracker.activeTrackIds;
+      for (final entry in resolved.entries) {
+        final nextTrack = _trackedPeople.where((track) => track.trackId == entry.key);
+        if (nextTrack.isEmpty) continue;
+        final candidate = entry.value;
+        for (final previous in _trackIdentityIds.entries.toList()) {
+          if (previous.value != candidate.identityId ||
+              previous.key == entry.key ||
+              activeTrackIds.contains(previous.key)) continue;
+          _multiTargetSelection.rebindLostTrack(
+            previousTrackId: previous.key,
+            nextTrackId: entry.key,
+            nextBox: nextTrack.first.detection.box,
+          );
+          _trackIdentityIds.remove(previous.key);
+          _recognizedTrackNames.remove(previous.key);
+        }
+        _trackIdentityIds[entry.key] = candidate.identityId;
+        _recognizedTrackNames[entry.key] = 'احتمالاً ${candidate.displayName}';
       }
+
       final pointCount = faces.fold<int>(
-        0,
-        (total, face) => total + face.points.length,
+        0, (total, face) => total + face.points.length,
       );
       setState(() {
         _faceLandmarks = faces;
@@ -544,15 +567,12 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                 ? faces.isEmpty
                     ? 'در این فریم چهره‌ای شناسایی نشد.'
                     : 'چهره شناسایی شد، اما الگوی تطبیق در دسترس نیست.'
-                : embeddings.length > 1
-                    ? '${embeddings.length} چهره • برای ثبت، یک چهره را انتخاب کنید؛ هنوز نامی اختصاص نیافته است.'
-                    : candidates.isEmpty
-                        ? 'چهره شناسایی شد • هویت ثبت‌شده منطبقی پیدا نشد'
-                        : 'تطبیق احتمالی: ${candidates.first.record.name} • نیازمند تأیید انسانی');
+                : resolved.isEmpty
+                    ? '${embeddings.length} چهره • تطبیق هویت ثبت‌شده مطمئنی پیدا نشد.'
+                    : 'تطبیق احتمالی: ${resolved.values.map((item) => item.displayName).join('، ')} • نیازمند تأیید انسانی');
       });
     } catch (error) {
-      if (mounted &&
-          generation == _detectionGeneration &&
+      if (mounted && generation == _detectionGeneration &&
           identical(controller, _cameraController)) {
         setState(() {
           _faceLandmarkMessage = 'نقاط شاخص چهره در دسترس نیست: $error';
@@ -563,15 +583,34 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     }
   }
 
-  Future<void> _enrollCurrentFace() async {
-    if (_latestFaceEmbeddings.length != 1) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('برای ثبت، فقط یک چهره باید در تصویر باشد.')),
-      );
+  Future<void> _enrollCurrentFace({
+    String? suggestedName,
+    int? requiredTrackId,
+  }) async {
+    final imageSize = _detectionImageSize;
+    final personTracks = _trackedPeople
+        .where((track) => track.detection.label.toLowerCase() == 'person')
+        .toList(growable: false);
+    final eligible = requiredTrackId == null
+        ? _latestFaceEmbeddings
+        : imageSize == null
+            ? const <FaceEmbeddingObservation>[]
+            : _latestFaceEmbeddings.where((observation) =>
+                associateFaceToTrack(
+                  faceBounds: observation.bounds,
+                  imageSize: imageSize,
+                  tracks: personTracks,
+                ) == requiredTrackId).toList(growable: false);
+    if (eligible.length != 1) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(requiredTrackId == null
+            ? 'برای ثبت، فقط یک چهره باید در تصویر باشد.'
+            : 'برای ذخیره هویت این شخص، باید دقیقاً یک چهره به کادر انتخاب‌شده متصل باشد.'),
+      ));
       return;
     }
 
-    final nameController = TextEditingController();
+    final nameController = TextEditingController(text: suggestedName ?? '');
     var consentGranted = false;
     try {
       final accepted = await showDialog<bool>(
@@ -623,19 +662,22 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         ),
       );
       if (accepted != true || !consentGranted) return;
-
-      final observation = _latestFaceEmbeddings.single;
+      final observation = eligible.single;
+      final normalizedName = nameController.text.trim();
       final id = 'face-${DateTime.now().microsecondsSinceEpoch}';
       await _faceIdentityRepository.enroll(
         id: id,
-        name: nameController.text,
+        name: normalizedName,
         embedding: observation.embedding,
         consentGranted: consentGranted,
       );
       if (!mounted) return;
-      setState(() {
-        _faceIdentityMessage = 'هویت «${nameController.text.trim()}» با رضایت ثبت شد.';
-      });
+      if (requiredTrackId != null) {
+        _trackIdentityIds[requiredTrackId] = id;
+        _recognizedTrackNames[requiredTrackId] = 'احتمالاً $normalizedName';
+      }
+      setState(() => _faceIdentityMessage =
+          'هویت «$normalizedName» با رضایت ثبت شد.');
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('الگوی چهره به‌صورت رمزگذاری‌شده ذخیره شد.')),
       );
@@ -684,23 +726,16 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
 
       // Every selected detector subject follows its own track ID independently.
       _multiTargetSelection.updateFromTracks(tracked);
-      if (_selectedTargetBox != null && image.planes.isNotEmpty) {
-        // Manually tapped regions have no detector ID, so use the local
-        // appearance tracker as their only tracking source.
-        final plane = image.planes.first;
-        final trackedRawTarget = _objectTracker.update(
-          luma: plane.bytes,
-          width: image.width,
-          height: image.height,
-          rowStride: plane.bytesPerRow,
-          pixelStride: plane.bytesPerPixel ?? 1,
-        );
-        _selectedTargetLock.updateFromVisualTracking(
-          trackedRawTarget == null
-              ? null
-              : _rawToDisplayRect(trackedRawTarget, rotation),
-        );
-      }
+      final retainedTrackIds = <int>{
+        ..._personTracker.activeTrackIds,
+        ..._multiTargetSelection.lostTrackIds,
+      };
+      _recognizedTrackNames.removeWhere(
+        (trackId, _) => !retainedTrackIds.contains(trackId),
+      );
+      _trackIdentityIds.removeWhere(
+        (trackId, _) => !retainedTrackIds.contains(trackId),
+      );
 
       setState(() {
         _trackedPeople = tracked;
@@ -737,36 +772,6 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
           controller.description.lensDirection == CameraLensDirection.front,
       deviceOrientation: controller.value.deviceOrientation,
     );
-  }
-
-  NormalizedRect _displayToRawRect(
-    NormalizedRect rect,
-    CameraFrameRotation? rotation,
-  ) {
-    return switch (rotation) {
-      CameraFrameRotation.cw90 => NormalizedRect.fromLTRB(
-          rect.top, 1 - rect.right, rect.bottom, 1 - rect.left),
-      CameraFrameRotation.cw180 => NormalizedRect.fromLTRB(
-          1 - rect.right, 1 - rect.bottom, 1 - rect.left, 1 - rect.top),
-      CameraFrameRotation.cw270 => NormalizedRect.fromLTRB(
-          1 - rect.bottom, rect.left, 1 - rect.top, rect.right),
-      null => rect,
-    };
-  }
-
-  NormalizedRect _rawToDisplayRect(
-    NormalizedRect rect,
-    CameraFrameRotation? rotation,
-  ) {
-    return switch (rotation) {
-      CameraFrameRotation.cw90 => NormalizedRect.fromLTRB(
-          1 - rect.bottom, rect.left, 1 - rect.top, rect.right),
-      CameraFrameRotation.cw180 => NormalizedRect.fromLTRB(
-          1 - rect.right, 1 - rect.bottom, 1 - rect.left, 1 - rect.top),
-      CameraFrameRotation.cw270 => NormalizedRect.fromLTRB(
-          rect.top, 1 - rect.right, rect.bottom, 1 - rect.left),
-      null => rect,
-    };
   }
 
   Future<void> _focusCameraAt(Offset position, Size viewSize) async {
@@ -831,136 +836,34 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
 
   void _selectPersonAt(Offset position, Size viewSize) {
     final imageSize = _detectionImageSize;
-    final frame = _latestCameraFrame;
-    final controller = _cameraController;
-    if (imageSize == null ||
-        frame == null ||
-        frame.planes.isEmpty ||
-        controller == null ||
-        !_cameraState.isReady) {
-      return;
-    }
-
+    if (imageSize == null || !_cameraState.isReady) return;
     final isFrontCamera = _cameras.isNotEmpty &&
         _cameras[_activeCameraIndex].lensDirection == CameraLensDirection.front;
-    final selectedPersonId = hitTestTrackedPerson(
+    final selectedId = hitTestTrackedPerson(
       people: _trackedPeople,
       position: position,
       imageSize: imageSize,
       viewSize: viewSize,
       mirror: isFrontCamera,
     );
-    TrackedPerson? selectedPerson;
-    for (final person in _trackedPeople) {
-      if (person.trackId == selectedPersonId) {
-        selectedPerson = person;
+    TrackedPerson? selected;
+    for (final track in _trackedPeople) {
+      if (track.trackId == selectedId) {
+        selected = track;
         break;
       }
     }
-
-    // Use the same inverse cover-fit transform as the preview overlay.
-    // Invalid taps are ignored rather than clamped onto an image edge.
-    final normalizedTap = mapPreviewTapToNormalizedPoint(
-      position: position,
-      imageSize: imageSize,
-      viewSize: viewSize,
-      mirror: isFrontCamera,
-    );
-    if (normalizedTap == null) return;
-
-    // Detector-backed objects remain independently multi-selectable. For
-    // vehicles, also preserve the prior tap-region lock (for example, a
-    // specific visible part of a vehicle) without replacing the track box.
-    if (selectedPerson != null) {
-      final selected = _multiTargetSelection.toggle(selectedPerson);
-      final isVehicle = isVehicleObjectCategory(
-        selectedPerson.detection.label,
-      );
-      if (selected && isVehicle) {
-        final tapRegion = createVehicleTapRegion(
-          normalizedTap: normalizedTap,
-          imageSize: imageSize,
-        );
-        final rawTarget = tapRegion == null
-            ? null
-            : _displayToRawRect(
-                tapRegion,
-                _frameRotation(frame, controller),
-              );
-        final plane = frame.planes.first;
-        final locked = rawTarget == null
-            ? null
-            : _objectTracker.select(
-                luma: plane.bytes,
-                width: frame.width,
-                height: frame.height,
-                rowStride: plane.bytesPerRow,
-                pixelStride: plane.bytesPerPixel ?? 1,
-                target: rawTarget,
-              );
-        final visualBox = locked == null
-            ? null
-            : _rawToDisplayRect(
-                locked,
-                _frameRotation(frame, controller),
-              );
-        _selectedTargetLock.select(trackId: null, box: visualBox);
-        _selectedTargetName = 'خودرو • محدوده انتخابی';
-      } else {
-        _selectedTargetLock.clear();
-        _selectedTargetName = null;
-        _objectTracker.clear();
-      }
-      setState(() {
-        _detectionMessage = !selected
-            ? 'انتخاب سوژه لغو شد • ${_multiTargetSelection.count} سوژه باقی مانده است.'
-            : isVehicle
-                ? 'خودرو انتخاب شد؛ محدوده لمس‌شده جداگانه قفل شد.'
-                : '${_multiTargetSelection.count} سوژه انتخاب شده است.';
-      });
+    // Empty taps must not create artificial ROI targets.
+    if (selected == null) {
+      setState(() => _detectionMessage =
+          'روی کادر یک شخص یا شیء تشخیص‌داده‌شده بزنید؛ لمس فضای خالی قفل ایجاد نمی‌کند.');
       return;
     }
-    final normalizedX = normalizedTap.dx;
-    final normalizedY = normalizedTap.dy;
-
-    // A tap outside a detector box selects a small image ROI.
-    final sidePixels = (imageSize.width < imageSize.height
-            ? imageSize.width
-            : imageSize.height) *
-        0.16;
-    final halfWidth = sidePixels / imageSize.width / 2;
-    final halfHeight = sidePixels / imageSize.height / 2;
-    final target = NormalizedRect.fromLTRB(
-      normalizedX - halfWidth,
-      normalizedY - halfHeight,
-      normalizedX + halfWidth,
-      normalizedY + halfHeight,
-    );
-
-    final plane = frame.planes.first;
-    final rawTarget = _displayToRawRect(target, _frameRotation(frame, controller));
-    final locked = _objectTracker.select(
-      luma: plane.bytes,
-      width: frame.width,
-      height: frame.height,
-      rowStride: plane.bytesPerRow,
-      pixelStride: plane.bytesPerPixel ?? 1,
-      target: rawTarget,
-    );
-    final visualBox = locked == null
-        ? null
-        : _rawToDisplayRect(locked, _frameRotation(frame, controller));
-    final selectedBox = visualBox;
-    _multiTargetSelection.clearActiveSelection();
+    final isNowSelected = _multiTargetSelection.toggle(selected);
     setState(() {
-      _selectedTargetLock.select(
-        trackId: null,
-        box: selectedBox,
-      );
-      _selectedTargetName = 'سوژه دستی';
-      _detectionMessage = selectedBox == null
-          ? 'قفل تصویری برقرار نشد؛ روی بخش بزرگ‌تری از سوژه بزنید.'
-          : 'سوژه قفل شد؛ ناحیه انتخاب‌شده دنبال می‌شود.';
+      _detectionMessage = !isNowSelected
+          ? 'انتخاب سوژه لغو شد • ${_multiTargetSelection.count} سوژه باقی مانده است.'
+          : '${selected!.detection.label} انتخاب شد • ${_multiTargetSelection.count} سوژه مستقل در فهرست است.';
     });
   }
 
@@ -1289,10 +1192,8 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
 
   Future<void> _renameSelectedTarget() async {
     final activeTrackId = _multiTargetSelection.activeTrackId;
-    if (activeTrackId == null && _selectedTargetBox == null) return;
-    final initialName = activeTrackId == null
-        ? _selectedTargetName ?? ''
-        : _multiTargetSelection.nameFor(activeTrackId) ?? '';
+    if (activeTrackId == null) return;
+    final initialName = _multiTargetSelection.nameFor(activeTrackId) ?? '';
     final controller = TextEditingController(text: initialName);
     final name = await showDialog<String>(
       context: context,
@@ -1323,14 +1224,22 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     controller.dispose();
     if (!mounted || name == null || name.trim().isEmpty) return;
     final normalizedName = name.trim();
-    if (activeTrackId != null &&
-        !_multiTargetSelection.setName(activeTrackId, normalizedName)) {
-      return;
+    if (!_multiTargetSelection.setName(activeTrackId, normalizedName)) return;
+    TrackedPerson? selectedTrack;
+    for (final track in _trackedPeople) {
+      if (track.trackId == activeTrackId) {
+        selectedTrack = track;
+        break;
+      }
     }
-    setState(() {
-      if (activeTrackId == null) _selectedTargetName = normalizedName;
-      _detectionMessage = 'سوژه انتخاب‌شده: $normalizedName';
-    });
+    setState(() => _detectionMessage = 'سوژه انتخاب‌شده: $normalizedName');
+    if (selectedTrack?.detection.label.toLowerCase() == 'person') {
+      // Persistent face identity is stored only after explicit consent.
+      await _enrollCurrentFace(
+        suggestedName: normalizedName,
+        requiredTrackId: activeTrackId,
+      );
+    }
   }
 
   Future<void> _openIdentityManagement() async {
@@ -1785,12 +1694,12 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                                 mirror: _cameras.isNotEmpty && _cameras[_activeCameraIndex].lensDirection == CameraLensDirection.front,
                                 selectedTrackIds: _multiTargetSelection.selectedTrackIds,
                                 selectedTrackBoxes: _multiTargetSelection.boxes,
-                                selectedTrackNames: _multiTargetSelection.names,
-                                lostTrackIds: _multiTargetSelection.lostTrackIds,
-                                selectedTargetBox: _selectedTargetBox,
-                                targetTrackingLost: _targetTrackingLost,
-                                selectedTargetName: _selectedTargetName,
-                                faceLandmarks: _faceLandmarks,
+                                selectedTrackNames: {
+                                   ..._recognizedTrackNames,
+                                   ..._multiTargetSelection.names,
+                                 },
+                                 lostTrackIds: _multiTargetSelection.lostTrackIds,
+                                 faceLandmarks: _faceLandmarks,
                               ),
                               child: const SizedBox.expand(),
                             ),

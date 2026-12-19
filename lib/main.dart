@@ -524,15 +524,13 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
           !identical(controller, _cameraController)) return;
 
       final resolved = resolveUniqueFaceTrackIdentities(identityCandidates);
-      final activeTrackIds = _personTracker.activeTrackIds;
       for (final entry in resolved.entries) {
         final nextTrack = _trackedPeople.where((track) => track.trackId == entry.key);
         if (nextTrack.isEmpty) continue;
         final candidate = entry.value;
         for (final previous in _trackIdentityIds.entries.toList()) {
           if (previous.value != candidate.identityId ||
-              previous.key == entry.key ||
-              activeTrackIds.contains(previous.key)) continue;
+              previous.key == entry.key) continue;
           _multiTargetSelection.rebindLostTrack(
             previousTrackId: previous.key,
             nextTrackId: entry.key,

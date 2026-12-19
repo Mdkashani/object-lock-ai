@@ -260,6 +260,14 @@ class MultiPersonTracker {
             ..lastSeenMs = timestampMs
             ..lastAppearanceSignature =
                 detection.appearance ?? track.lastAppearanceSignature;
+          if (track.label.toLowerCase() != 'person' &&
+              detection.appearance != null) {
+            _objectGallery.refresh(
+              identityKey: track.identityKey,
+              signature: detection.appearance!,
+              timestampMs: timestampMs,
+            );
+          }
           output.add((
             originalIndex,
             TrackedPerson(

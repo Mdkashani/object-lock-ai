@@ -78,6 +78,18 @@ void main() {
     });
   });
 
+  test('empty detector frames cannot produce a selectable target', () {
+    expect(
+      hitTestTrackedPerson(
+        people: const [],
+        position: const Offset(50, 50),
+        imageSize: const Size(100, 100),
+        viewSize: const Size(100, 100),
+      ),
+      isNull,
+    );
+  });
+
   group('mapPreviewTapToNormalizedPoint', () {
     test('inverts the center-crop transform for a full-bleed preview', () {
       final point = mapPreviewTapToNormalizedPoint(
@@ -270,6 +282,40 @@ void main() {
       selection.clearActiveSelection();
       expect(selection.activeTrackId, isNull);
       expect(selection.nameFor(1), 'Person One');
+    });
+
+    test('rebinds a LOST named target only after confirmed identity match', () {
+      final selection = MultiTargetSelection()
+        ..toggle(person(1, 0.1, 0.1, 0.3, 0.4))
+        ..setName(1, 'Mostafa');
+      selection.updateFromTracks([]);
+
+      expect(
+        selection.rebindLostTrack(
+          previousTrackId: 1,
+          nextTrackId: 3,
+          nextBox: NormalizedRect.fromLTRB(0.2, 0.1, 0.4, 0.4),
+        ),
+        isTrue,
+      );
+      expect(selection.selectedTrackIds, {3});
+      expect(selection.lostTrackIds, isEmpty);
+      expect(selection.nameFor(3), 'Mostafa');
+      expect(selection.activeTrackId, 3);
+    });
+
+    test('does not rebind a visible or unselected track', () {
+      final selection = MultiTargetSelection()
+        ..toggle(person(1, 0.1, 0.1, 0.3, 0.4));
+
+      expect(
+        selection.rebindLostTrack(
+          previousTrackId: 1,
+          nextTrackId: 2,
+          nextBox: NormalizedRect.fromLTRB(0.2, 0.1, 0.4, 0.4),
+        ),
+        isFalse,
+      );
     });
 
     test('clear removes all selected subjects and lost markers', () {

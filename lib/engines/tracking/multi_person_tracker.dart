@@ -1,4 +1,5 @@
 import '../../core/geometry/normalized_rect.dart';
+import 'object_reidentification.dart';
 
 /// One object detection emitted by any detector backend.
 ///
@@ -9,6 +10,7 @@ class PersonDetection {
     required this.box,
     required this.confidence,
     this.label = 'person',
+    this.appearance,
   }) {
     if (!confidence.isFinite || confidence < 0 || confidence > 1) {
       throw ArgumentError.value(confidence, 'confidence', 'Must be in [0, 1].');
@@ -18,6 +20,7 @@ class PersonDetection {
   final NormalizedRect box;
   final double confidence;
   final String label;
+  final ObjectAppearanceSignature? appearance;
 }
 
 /// An object detection associated with a short-lived camera-session track ID.
@@ -29,6 +32,7 @@ class TrackedPerson {
     required this.trackId,
     required this.detection,
     required this.iou,
+    this.identityKey,
   });
 
   final int trackId;
@@ -36,6 +40,7 @@ class TrackedPerson {
 
   /// IoU with the previous observation; zero for a newly-created track.
   final double iou;
+  final String? identityKey;
 }
 
 class _Track {
@@ -45,6 +50,8 @@ class _Track {
     required this.lastDetectionBox,
     required this.lastSeenMs,
     required this.label,
+    required this.identityKey,
+    this.lastAppearanceSignature,
   });
 
   final int id;
@@ -52,6 +59,8 @@ class _Track {
   NormalizedRect lastDetectionBox;
   int lastSeenMs;
   final String label;
+  final String identityKey;
+  ObjectAppearanceSignature? lastAppearanceSignature;
   double velocityX = 0;
   double velocityY = 0;
 
@@ -71,17 +80,16 @@ class _Track {
 
 /// Detector-agnostic, single-camera multi-object tracker based on IoU.
 ///
-/// This is a lightweight association baseline adapted from the bounding-box
-/// association approach in stefano-code/MultiPoseEstimation (MIT). It does
-/// not perform appearance-based re-identification or prove real-world
-/// identity. IDs are temporary and reset when this tracker is reset.
+/// This tracker uses IoU for short-term association and an appearance gallery
+/// for re-identifying manually named non-face objects. A visual match is a
+/// candidate, not proof of real-world identity. Track IDs remain temporary.
 class MultiPersonTracker {
   MultiPersonTracker({
     this.minimumIou = 0.25,
     this.highConfidenceThreshold = 0.5,
     this.lowConfidenceThreshold = 0.1,
     this.smoothingFactor = 0.72,
-    this.maxTrackAge = const Duration(milliseconds: 1200),
+    this.maxTrackAge = const Duration(seconds: 8),
   }) {
     if (!minimumIou.isFinite || minimumIou < 0 || minimumIou > 1) {
       throw ArgumentError.value(minimumIou, 'minimumIou', 'Must be in [0, 1].');
@@ -108,10 +116,39 @@ class MultiPersonTracker {
   final double smoothingFactor;
   final Duration maxTrackAge;
   final Map<int, _Track> _tracks = {};
+  final ObjectReidentificationGallery _objectGallery =
+      ObjectReidentificationGallery();
   int _nextTrackId = 1;
   int? _lastTimestampMs;
 
   int get activeTrackCount => _tracks.length;
+
+  /// IDs retained for association, including temporarily missing subjects.
+  Set<int> get activeTrackIds => Set.unmodifiable(_tracks.keys);
+
+  /// Stores a user-assigned name and appearance sample for a non-face object.
+  /// Returns the stable gallery key, or null when no usable appearance exists.
+  String? rememberIdentity({
+    required int trackId,
+    required String displayName,
+    required int timestampMs,
+  }) {
+    final track = _tracks[trackId];
+    final signature = track?.lastAppearanceSignature;
+    if (track == null ||
+        track.label.toLowerCase() == 'person' ||
+        signature == null) {
+      return null;
+    }
+    _objectGallery.remember(
+      identityKey: track.identityKey,
+      label: track.label,
+      displayName: displayName,
+      signature: signature,
+      timestampMs: timestampMs,
+    );
+    return track.identityKey;
+  }
 
   /// Associates detections from one frame with existing tracks.
   ///
@@ -173,16 +210,33 @@ class MultiPersonTracker {
         if (bestTrackId == null) {
           if (!createUnmatchedTracks) continue;
           final id = _nextTrackId++;
+          final category = detection.label.toLowerCase();
+          final remembered = category == 'person' || detection.appearance == null
+              ? null
+              : _objectGallery.match(
+                  label: category,
+                  signature: detection.appearance!,
+                  timestampMs: timestampMs,
+                );
+          final identityKey = remembered?.identityKey ??
+              (category == 'person' ? 'person-track-$id' : 'object-track-$timestampMs-$id');
           _tracks[id] = _Track(
             id: id,
             box: detection.box,
             lastDetectionBox: detection.box,
             lastSeenMs: timestampMs,
             label: detection.label,
+            identityKey: identityKey,
+            lastAppearanceSignature: detection.appearance,
           );
           output.add((
             originalIndex,
-            TrackedPerson(trackId: id, detection: detection, iou: 0),
+            TrackedPerson(
+              trackId: id,
+              detection: detection,
+              iou: 0,
+              identityKey: identityKey,
+            ),
           ));
         } else {
           unmatchedTrackIds.remove(bestTrackId);
@@ -203,7 +257,17 @@ class MultiPersonTracker {
           track
             ..box = stableBox
             ..lastDetectionBox = detection.box
-            ..lastSeenMs = timestampMs;
+            ..lastSeenMs = timestampMs
+            ..lastAppearanceSignature =
+                detection.appearance ?? track.lastAppearanceSignature;
+          if (track.label.toLowerCase() != 'person' &&
+              detection.appearance != null) {
+            _objectGallery.refresh(
+              identityKey: track.identityKey,
+              signature: detection.appearance!,
+              timestampMs: timestampMs,
+            );
+          }
           output.add((
             originalIndex,
             TrackedPerson(
@@ -212,8 +276,10 @@ class MultiPersonTracker {
                 box: stableBox,
                 confidence: detection.confidence,
                 label: detection.label,
+                appearance: detection.appearance,
               ),
               iou: bestIou,
+              identityKey: track.identityKey,
             ),
           ));
         }

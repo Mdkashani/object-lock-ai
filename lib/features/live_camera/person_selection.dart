@@ -284,6 +284,29 @@ class MultiTargetSelection {
     }
   }
 
+  /// Rebinds a previously selected LOST track to a newly-created detector
+  /// track only after an external persistent-identity match has confirmed it.
+  /// The prior user-assigned name and selection are preserved.
+  bool rebindLostTrack({
+    required int previousTrackId,
+    required int nextTrackId,
+    required NormalizedRect nextBox,
+  }) {
+    if (previousTrackId == nextTrackId ||
+        !_lostTrackIds.contains(previousTrackId) ||
+        !_boxes.containsKey(previousTrackId) ||
+        _boxes.containsKey(nextTrackId)) {
+      return false;
+    }
+    final name = _names.remove(previousTrackId);
+    _boxes.remove(previousTrackId);
+    _lostTrackIds.remove(previousTrackId);
+    _boxes[nextTrackId] = nextBox;
+    if (name != null) _names[nextTrackId] = name;
+    if (_activeTrackId == previousTrackId) _activeTrackId = nextTrackId;
+    return true;
+  }
+
   bool remove(int trackId) {
     _lostTrackIds.remove(trackId);
     _names.remove(trackId);

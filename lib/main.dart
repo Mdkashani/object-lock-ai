@@ -95,7 +95,6 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   final MultiTargetSelection _multiTargetSelection = MultiTargetSelection();
   final Map<int, String> _recognizedTrackNames = {};
   final Map<int, String> _trackIdentityIds = {};
-  CameraImage? _latestCameraFrame;
   Size? _detectionImageSize;
   String? _detectionMessage = 'در حال آماده‌سازی تشخیص سوژه…';
   String _motionMessage = 'در حال راه‌اندازی تحلیل حرکت…';
@@ -166,7 +165,6 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     _faceLandmarks = const [];
     _latestFaceEmbeddings = const [];
     _faceIdentityMessage = 'در حال راه‌اندازی تطبیق هویت چهره…';
-    _latestCameraFrame = null;
     _detectionImageSize = null;
     if (!mounted || generation != _cameraGeneration) return;
 
@@ -722,7 +720,6 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         timestampMs: _frameClock.elapsedMilliseconds,
       );
       // Keep tap hit-testing and detection boxes tied to the same analyzed frame.
-      _latestCameraFrame = image;
       if (fromVideoRecording) _videoFramesProcessed++;
 
       // Every selected detector subject follows its own track ID independently.

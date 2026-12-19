@@ -21,7 +21,7 @@ import 'engines/identity/face_identity_repository.dart';
 import 'engines/motion/motion_analyzer.dart';
 import 'engines/tracking/multi_person_tracker.dart';
 import 'core/geometry/normalized_rect.dart';
-import 'features/tracking/object_reidentification.dart';
+import 'engines/tracking/object_reidentification.dart';
 import 'features/live_camera/camera_session_state.dart';
 import 'features/live_camera/camera_operation_queue.dart';
 import 'features/live_camera/camera_lifecycle_policy.dart';
@@ -513,7 +513,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
             imageSize: imageSize,
             tracks: personTracks,
           );
-          if (trackId == null) continue;
+          if (trackId == null) {
+            continue;
+          }
           final matches = await _faceIdentityRepository.findMatches(
             observation.embedding,
             threshold: 0.34,
@@ -534,7 +536,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         identityErrorMessage = 'تحلیل هویت در این فریم در دسترس نیست: $identityError';
       }
       if (!mounted || generation != _detectionGeneration ||
-          !identical(controller, _cameraController)) return;
+          !identical(controller, _cameraController)) {
+        return;
+      }
 
       final resolved = resolveUniqueFaceTrackIdentities(
         identityCandidates,
@@ -551,7 +555,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       final faceEvidenceTimestamp = _frameClock.elapsedMilliseconds;
       for (final entry in resolved.entries) {
         final nextTrack = _trackedPeople.where((track) => track.trackId == entry.key);
-        if (nextTrack.isEmpty) continue;
+        if (nextTrack.isEmpty) {
+          continue;
+        }
         final candidate = entry.value;
         if (_trackIdentityIds[entry.key] != candidate.identityId &&
             !_faceMatchStabilityGate.observe(

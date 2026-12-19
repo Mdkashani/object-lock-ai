@@ -220,7 +220,7 @@ class MultiPersonTracker {
                   timestampMs: timestampMs,
                 );
           final identityKey = remembered?.identityKey ??
-              (category == 'person' ? 'person-track-$id' : 'object-track-$id');
+              (category == 'person' ? 'person-track-$id' : 'object-track-$timestampMs-$id');
           _tracks[id] = _Track(
             id: id,
             box: detection.box,

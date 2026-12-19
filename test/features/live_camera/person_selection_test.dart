@@ -78,6 +78,18 @@ void main() {
     });
   });
 
+  test('empty detector frames cannot produce a selectable target', () {
+    expect(
+      hitTestTrackedPerson(
+        people: const [],
+        position: const Offset(50, 50),
+        imageSize: const Size(100, 100),
+        viewSize: const Size(100, 100),
+      ),
+      isNull,
+    );
+  });
+
   group('mapPreviewTapToNormalizedPoint', () {
     test('inverts the center-crop transform for a full-bleed preview', () {
       final point = mapPreviewTapToNormalizedPoint(

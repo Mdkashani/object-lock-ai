@@ -11,7 +11,7 @@ void main() {
       for (var x = 0; x < 16; x++) {
         final value = ((x * 17 + y * 11) % 180) + 30;
         bytes[y * 16 + x] =
-            (inverted ? 255 - value : value + offset).clamp(0, 255);
+            (inverted ? 255 - value : value + offset).clamp(0, 255).toInt();
       }
     }
     return bytes;

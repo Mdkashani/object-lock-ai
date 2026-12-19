@@ -38,6 +38,8 @@ jobs:
           cache: true
       - name: Generate Android platform scaffold
         run: flutter create --platforms=android --project-name object_lock_ai .
+      - name: Test Android ABI configuration
+        run: python3 -m unittest discover -s tool -p 'test_*.py' -v
       - name: Configure camera and microphone permissions
         run: python3 tool/ensure_android_permissions.py
       - name: Resolve dependencies

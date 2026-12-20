@@ -114,6 +114,7 @@ class ExerciseMotionAnalyzer {
     this.minimumLandmarkConfidence = 0.55,
     this.minimumBottomHold = const Duration(milliseconds: 180),
     this.minimumRepetitionDuration = const Duration(milliseconds: 400),
+    this.maximumObservationGap = const Duration(milliseconds: 1500),
   }) {
     if (!minimumLandmarkConfidence.isFinite ||
         minimumLandmarkConfidence < 0 ||
@@ -124,8 +125,9 @@ class ExerciseMotionAnalyzer {
         'Must be in [0, 1].',
       );
     }
-    if (minimumBottomHold < Duration.zero ||
-        minimumRepetitionDuration <= Duration.zero) {
+    if (minimumBottomHold <= Duration.zero ||
+        minimumRepetitionDuration <= Duration.zero ||
+        maximumObservationGap <= Duration.zero) {
       throw ArgumentError('Exercise timing thresholds must be positive.');
     }
   }
@@ -134,6 +136,7 @@ class ExerciseMotionAnalyzer {
   final double minimumLandmarkConfidence;
   final Duration minimumBottomHold;
   final Duration minimumRepetitionDuration;
+  final Duration maximumObservationGap;
   final Map<int, _TrackExerciseState> _states = {};
 
   int repCountFor(int trackId) => _states[trackId]?.repCount ?? 0;
@@ -151,6 +154,15 @@ class ExerciseMotionAnalyzer {
     if (state.lastTimestampMs != null &&
         timestampMs < state.lastTimestampMs!) {
       throw ArgumentError('Pose timestamps must be monotonic per track.');
+    }
+    if (state.lastTimestampMs != null &&
+        timestampMs - state.lastTimestampMs! >
+            maximumObservationGap.inMilliseconds) {
+      // A long pose gap breaks the continuity needed to validate a repetition.
+      state
+        ..phase = ExercisePhase.awaitingStart
+        ..cycleStartedAtMs = null
+        ..bottomStartedAtMs = null;
     }
     state.lastTimestampMs = timestampMs;
 

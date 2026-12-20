@@ -119,6 +119,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   String? _detectionMessage = 'در حال آماده‌سازی تشخیص سوژه…';
   String _motionMessage = 'در حال راه‌اندازی تحلیل حرکت…';
   String _sportsMessage = 'تحلیل ورزشی غیرفعال است.';
+  String _frameDiagnosticsMessage = 'هنوز ضبطی انجام نشده است.';
   bool _sportsAnalysisEnabled = false;
   Map<PoseJoint, PoseLandmark> _poseLandmarks = const {};
   String _faceLandmarkMessage = 'در حال راه‌اندازی تشخیص نقاط چهره…';
@@ -389,7 +390,11 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
           (_trackingFrameStale ||
               _videoFramesReceived == 1 ||
               _videoFramesReceived % 10 == 0)) {
-        setState(() => _trackingFrameStale = false);
+        setState(() {
+          _trackingFrameStale = false;
+          _frameDiagnosticsMessage =
+              'فریم دریافتی: $_videoFramesReceived • تحلیل‌شده: $_videoFramesProcessed • خطا: $_videoFrameErrors';
+        });
       }
     }
 
@@ -923,6 +928,10 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         _detectionMessage = tracked.isEmpty
             ? 'تشخیص زنده فعال است • در آخرین فریم سوژه‌ای دیده نشد.'
             : 'تشخیص زنده فعال است • ${tracked.length} سوژه در حال ردیابی است.';
+        if (fromVideoRecording) {
+          _frameDiagnosticsMessage =
+              'فریم دریافتی: $_videoFramesReceived • تحلیل‌شده: $_videoFramesProcessed • خطا: $_videoFrameErrors';
+        }
       });
       if (_sportsAnalysisEnabled) {
         _schedulePoseAnalysis(
@@ -943,7 +952,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       setState(() {
         _detectionMessage = 'پردازش فریم ناموفق بود: $error';
         if (fromVideoRecording) {
-          _videoMessage = 'Video frames received: $_videoFramesReceived • analyzed: $_videoFramesProcessed • errors: $_videoFrameErrors';
+          _frameDiagnosticsMessage =
+              'فریم دریافتی: $_videoFramesReceived • تحلیل‌شده: $_videoFramesProcessed • خطا: $_videoFrameErrors';
+          _videoMessage = _frameDiagnosticsMessage;
         }
       });
     }
@@ -1221,6 +1232,8 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       _videoFramesReceived = 0;
       _videoFramesProcessed = 0;
       _videoFrameErrors = 0;
+      _frameDiagnosticsMessage = 'در انتظار نخستین فریم ضبط…';
+      _trackingFrameStale = false;
       _motionAnalyzer.reset();
       _cameraMotionEstimator.reset();
       _motionFrameGate.reset();
@@ -1376,6 +1389,8 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
           _poseLandmarks = const {};
           _sportsMessage =
               'تحلیل ورزشی متوقف شد؛ فریم زندهٔ دوربین دریافت نمی‌شود.';
+          _frameDiagnosticsMessage =
+              'جریان فریم متوقف شد • دریافتی: $_videoFramesReceived • تحلیل‌شده: $_videoFramesProcessed';
           _detectionMessage =
               'فریم زنده حین ضبط بیش از ۱٫۵ ثانیه نرسیده؛ کادرهای قدیمی پنهان شدند.';
         });
@@ -2258,6 +2273,13 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(fontSize: 10, color: Color(0xFFE5B982)),
                                   ),
+                                  if (_isVideoRecording)
+                                    Text(
+                                      _frameDiagnosticsMessage,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontSize: 10, color: Colors.white70),
+                                    ),
                                   Text(
                                     _motionMessage,
                                     maxLines: 1,

@@ -5,10 +5,10 @@ import 'dart:typed_data';
 import 'package:camera/camera.dart';
 import 'package:flutter/widgets.dart';
 import 'package:google_mlkit_commons/google_mlkit_commons.dart';
-import 'package:google_mlkit_pose_detection/google_mlkit_pose_detection.dart';
+import 'package:google_mlkit_pose_detection/google_mlkit_pose_detection.dart' as mlkit;
 
 import '../../core/geometry/normalized_rect.dart';
-import '../motion/exercise_motion_analyzer.dart';
+import '../motion/exercise_motion_analyzer.dart' as motion;
 
 /// Android on-device pose detector for the currently most prominent person.
 ///
@@ -17,10 +17,10 @@ import '../motion/exercise_motion_analyzer.dart';
 /// YUV420-to-NV21 conversion before inference.
 class PoseDetectionEngine {
   PoseDetectionEngine()
-      : _detector = PoseDetector(
-          options: PoseDetectorOptions(
-            mode: PoseDetectionMode.stream,
-            model: PoseDetectionModel.base,
+      : _detector = mlkit.PoseDetector(
+          options: mlkit.PoseDetectorOptions(
+            mode: mlkit.PoseDetectionMode.stream,
+            model: mlkit.PoseDetectionModel.base,
           ),
         );
 
@@ -91,36 +91,36 @@ class PoseDetectionEngine {
     );
   }
 
-  Map<PoseJoint, PoseLandmark> _side(
-    Map<PoseLandmarkType, dynamic> raw, {
+  Map<motion.PoseJoint, motion.PoseLandmark> _side(
+    Map<mlkit.PoseLandmarkType, mlkit.PoseLandmark> raw, {
     required bool left,
   }) {
-    final hipType = left ? PoseLandmarkType.leftHip : PoseLandmarkType.rightHip;
-    final kneeType = left ? PoseLandmarkType.leftKnee : PoseLandmarkType.rightKnee;
-    final ankleType = left ? PoseLandmarkType.leftAnkle : PoseLandmarkType.rightAnkle;
+    final hipType = left ? mlkit.PoseLandmarkType.leftHip : mlkit.PoseLandmarkType.rightHip;
+    final kneeType = left ? mlkit.PoseLandmarkType.leftKnee : mlkit.PoseLandmarkType.rightKnee;
+    final ankleType = left ? mlkit.PoseLandmarkType.leftAnkle : mlkit.PoseLandmarkType.rightAnkle;
     final shoulderType = left
-        ? PoseLandmarkType.leftShoulder
-        : PoseLandmarkType.rightShoulder;
+        ? mlkit.PoseLandmarkType.leftShoulder
+        : mlkit.PoseLandmarkType.rightShoulder;
     final elbowType = left
-        ? PoseLandmarkType.leftElbow
-        : PoseLandmarkType.rightElbow;
-    final wristType = left ? PoseLandmarkType.leftWrist : PoseLandmarkType.rightWrist;
-    final result = <PoseJoint, PoseLandmark>{};
-    void add(PoseJoint joint, PoseLandmarkType type) {
+        ? mlkit.PoseLandmarkType.leftElbow
+        : mlkit.PoseLandmarkType.rightElbow;
+    final wristType = left ? mlkit.PoseLandmarkType.leftWrist : mlkit.PoseLandmarkType.rightWrist;
+    final result = <motion.PoseJoint, motion.PoseLandmark>{};
+    void add(motion.PoseJoint joint, mlkit.PoseLandmarkType type) {
       final point = raw[type];
       if (point == null) return;
-      result[joint] = PoseLandmark(
+      result[joint] = motion.PoseLandmark(
         x: point.x / 1.0,
         y: point.y / 1.0,
         confidence: point.likelihood,
       );
     }
-    add(PoseJoint.shoulder, shoulderType);
-    add(PoseJoint.elbow, elbowType);
-    add(PoseJoint.wrist, wristType);
-    add(PoseJoint.hip, hipType);
-    add(PoseJoint.knee, kneeType);
-    add(PoseJoint.ankle, ankleType);
+    add(motion.PoseJoint.shoulder, shoulderType);
+    add(motion.PoseJoint.elbow, elbowType);
+    add(motion.PoseJoint.wrist, wristType);
+    add(motion.PoseJoint.hip, hipType);
+    add(motion.PoseJoint.knee, kneeType);
+    add(motion.PoseJoint.ankle, ankleType);
     return result;
   }
 
@@ -182,6 +182,6 @@ class PoseObservation {
     required this.bounds,
   });
 
-  final Map<PoseJoint, PoseLandmark> landmarks;
+  final Map<motion.PoseJoint, motion.PoseLandmark> landmarks;
   final NormalizedRect bounds;
 }

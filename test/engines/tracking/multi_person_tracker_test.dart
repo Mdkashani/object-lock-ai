@@ -243,6 +243,29 @@ void main() {
     });
 
 
+    test('preserves a track when camera pan shifts the whole scene', () {
+      final tracker = MultiPersonTracker(
+        minimumIou: 0.25,
+        smoothingFactor: 1,
+      );
+      final first = tracker.update([
+        PersonDetection(
+          box: box(0.1, 0.1, 0.3, 0.5),
+          confidence: 0.95,
+        ),
+      ], timestampMs: 1000);
+
+      final afterCameraPan = tracker.update([
+        PersonDetection(
+          box: box(0.25, 0.1, 0.45, 0.5),
+          confidence: 0.95,
+        ),
+      ], timestampMs: 1100, cameraMotionDx: 0.15);
+
+      expect(first.single.trackId, 1);
+      expect(afterCameraPan.single.trackId, 1);
+    });
+
     test('preserves track IDs as two same-class subjects cross paths', () {
       final tracker = MultiPersonTracker(
         minimumIou: 0.25,

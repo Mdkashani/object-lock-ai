@@ -99,6 +99,8 @@ class ExerciseMotionResult {
 class _TrackExerciseState {
   int repCount = 0;
   int? lastTimestampMs;
+  int? cycleStartedAtMs;
+  int? bottomStartedAtMs;
   ExercisePhase phase = ExercisePhase.awaitingStart;
 }
 
@@ -110,6 +112,8 @@ class ExerciseMotionAnalyzer {
   ExerciseMotionAnalyzer({
     required this.profile,
     this.minimumLandmarkConfidence = 0.55,
+    this.minimumBottomHold = const Duration(milliseconds: 180),
+    this.minimumRepetitionDuration = const Duration(milliseconds: 400),
   }) {
     if (!minimumLandmarkConfidence.isFinite ||
         minimumLandmarkConfidence < 0 ||
@@ -120,10 +124,16 @@ class ExerciseMotionAnalyzer {
         'Must be in [0, 1].',
       );
     }
+    if (minimumBottomHold < Duration.zero ||
+        minimumRepetitionDuration <= Duration.zero) {
+      throw ArgumentError('Exercise timing thresholds must be positive.');
+    }
   }
 
   final ExerciseProfile profile;
   final double minimumLandmarkConfidence;
+  final Duration minimumBottomHold;
+  final Duration minimumRepetitionDuration;
   final Map<int, _TrackExerciseState> _states = {};
 
   int repCountFor(int trackId) => _states[trackId]?.repCount ?? 0;
@@ -182,14 +192,28 @@ class ExerciseMotionAnalyzer {
     if (angle >= profile.topAngleDegrees) {
       if (state.phase == ExercisePhase.bottom ||
           state.phase == ExercisePhase.rising) {
-        state.repCount += 1;
-        completed = true;
+        final bottomDuration = timestampMs -
+            (state.bottomStartedAtMs ?? timestampMs);
+        final cycleDuration = timestampMs -
+            (state.cycleStartedAtMs ?? timestampMs);
+        if (bottomDuration >= minimumBottomHold.inMilliseconds &&
+            cycleDuration >= minimumRepetitionDuration.inMilliseconds) {
+          state.repCount += 1;
+          completed = true;
+        }
       }
-      state.phase = ExercisePhase.ready;
+      state
+        ..phase = ExercisePhase.ready
+        ..cycleStartedAtMs = timestampMs
+        ..bottomStartedAtMs = null;
     } else if (angle <= profile.bottomAngleDegrees) {
       if (state.phase == ExercisePhase.ready ||
           state.phase == ExercisePhase.rising) {
-        state.phase = ExercisePhase.bottom;
+        state
+          ..phase = ExercisePhase.bottom
+          ..bottomStartedAtMs = timestampMs;
+      } else if (state.phase == ExercisePhase.awaitingStart) {
+        state.bottomStartedAtMs = timestampMs;
       }
     } else if (state.phase == ExercisePhase.bottom) {
       state.phase = ExercisePhase.rising;

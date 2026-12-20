@@ -59,7 +59,7 @@ void main() {
   });
 
   group('ObjectReidentificationGallery', () {
-    test('refreshes an object's retention while it remains visible', () {
+    test("refreshes an object's retention while it remains visible", () {
       final gallery = ObjectReidentificationGallery(
         retention: const Duration(hours: 2),
       );

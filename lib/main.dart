@@ -109,6 +109,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
 
   Future<void>? _processingFrame;
   Future<void>? _faceProcessing;
+  Future<void>? _poseProcessing;
   List<FaceLandmarkObservation> _faceLandmarks = const [];
   List<TrackedPerson> _trackedPeople = const [];
   final MultiTargetSelection _multiTargetSelection = MultiTargetSelection();
@@ -485,6 +486,10 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     final pendingFaces = _faceProcessing;
     if (pendingFaces != null) await pendingFaces;
     _faceProcessing = null;
+    final pendingPose = _poseProcessing;
+    if (pendingPose != null) await pendingPose;
+    _poseProcessing = null;
+    _poseFrameGate.reset();
     _faceFrameGate.reset();
     _maskFrameGate.reset();
     _latestFaceEmbeddings = const [];
@@ -949,15 +954,20 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     int timestampMs,
   ) {
     if (!_poseFrameGate.tryStart(timestampMs)) return;
-    unawaited(
-      _analyzeSelectedPose(
-        image,
-        controller,
-        generation,
-        tracked,
-        timestampMs,
-      ).whenComplete(_poseFrameGate.complete),
+    final processing = _analyzeSelectedPose(
+      image,
+      controller,
+      generation,
+      tracked,
+      timestampMs,
     );
+    _poseProcessing = processing;
+    unawaited(processing.whenComplete(() {
+      _poseFrameGate.complete();
+      if (identical(_poseProcessing, processing)) {
+        _poseProcessing = null;
+      }
+    }));
   }
 
   Future<void> _analyzeSelectedPose(

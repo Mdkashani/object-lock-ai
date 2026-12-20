@@ -5,6 +5,7 @@ import 'package:flutter_litert/flutter_litert.dart';
 import '../../core/geometry/normalized_rect.dart';
 import '../../engines/detection/face_landmark_detector.dart';
 import '../../engines/tracking/multi_person_tracker.dart';
+import '../../engines/motion/exercise_motion_analyzer.dart';
 
 /// Paints normalized tracked-person boxes over the camera's cover-fitted view.
 class PersonOverlayPainter extends CustomPainter {
@@ -21,6 +22,7 @@ class PersonOverlayPainter extends CustomPainter {
     this.targetTrackingLost = false,
     this.selectedTargetName,
     this.faceLandmarks = const [],
+    this.poseLandmarks = const {},
   });
 
   final List<TrackedPerson> people;
@@ -35,13 +37,15 @@ class PersonOverlayPainter extends CustomPainter {
   final bool targetTrackingLost;
   final String? selectedTargetName;
   final List<FaceLandmarkObservation> faceLandmarks;
+  final Map<PoseJoint, PoseLandmark> poseLandmarks;
 
   @override
   void paint(Canvas canvas, Size size) {
     if ((people.isEmpty &&
             selectedTargetBox == null &&
             lostTrackIds.isEmpty &&
-            faceLandmarks.isEmpty) ||
+            faceLandmarks.isEmpty &&
+            poseLandmarks.isEmpty) ||
         imageSize.width <= 0 ||
         imageSize.height <= 0) {
       return;
@@ -237,6 +241,34 @@ class PersonOverlayPainter extends CustomPainter {
         canvas.drawLine(nose, mouth, landmarkLinePaint);
       }
     }
+    if (poseLandmarks.isNotEmpty) {
+      final posePoints = <PoseJoint, Offset>{};
+      for (final entry in poseLandmarks.entries) {
+        final point = entry.value;
+        final position = transform.map(
+          point.x * imageSize.width,
+          point.y * imageSize.height,
+        );
+        posePoints[entry.key] = position;
+      }
+      const connections = [
+        (PoseJoint.shoulder, PoseJoint.elbow),
+        (PoseJoint.elbow, PoseJoint.wrist),
+        (PoseJoint.shoulder, PoseJoint.hip),
+        (PoseJoint.hip, PoseJoint.knee),
+        (PoseJoint.knee, PoseJoint.ankle),
+      ];
+      for (final connection in connections) {
+        final start = posePoints[connection.$1];
+        final end = posePoints[connection.$2];
+        if (start != null && end != null) {
+          canvas.drawLine(start, end, landmarkLinePaint);
+        }
+      }
+      for (final position in posePoints.values) {
+        canvas.drawCircle(position, 4.2, landmarkPaint);
+      }
+    }
     canvas.restore();
   }
 
@@ -253,5 +285,6 @@ class PersonOverlayPainter extends CustomPainter {
       oldDelegate.selectedTargetBox != selectedTargetBox ||
       oldDelegate.targetTrackingLost != targetTrackingLost ||
       oldDelegate.selectedTargetName != selectedTargetName ||
-      oldDelegate.faceLandmarks != faceLandmarks;
+      oldDelegate.faceLandmarks != faceLandmarks ||
+      !mapEquals(oldDelegate.poseLandmarks, poseLandmarks);
 }

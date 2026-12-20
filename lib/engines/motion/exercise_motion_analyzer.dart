@@ -132,6 +132,7 @@ class ExerciseMotionAnalyzer {
     required int trackId,
     required int timestampMs,
     required Map<PoseJoint, PoseLandmark> landmarks,
+    double imageAspectRatio = 1,
   }) {
     if (trackId < 0 || timestampMs < 0) {
       throw ArgumentError('Track IDs and timestamps must be non-negative.');
@@ -165,6 +166,7 @@ class ExerciseMotionAnalyzer {
       first: first,
       joint: vertex,
       last: last,
+      imageAspectRatio: imageAspectRatio,
     );
     if (angle == null) {
       return ExerciseMotionResult(
@@ -219,10 +221,12 @@ double? calculateJointAngle({
   required PoseLandmark first,
   required PoseLandmark joint,
   required PoseLandmark last,
+  double imageAspectRatio = 1,
 }) {
-  final ax = first.x - joint.x;
+  if (!imageAspectRatio.isFinite || imageAspectRatio <= 0) return null;
+  final ax = (first.x - joint.x) * imageAspectRatio;
   final ay = first.y - joint.y;
-  final bx = last.x - joint.x;
+  final bx = (last.x - joint.x) * imageAspectRatio;
   final by = last.y - joint.y;
   final aLength = math.sqrt(ax * ax + ay * ay);
   final bLength = math.sqrt(bx * bx + by * by);

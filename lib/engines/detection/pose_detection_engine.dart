@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:camera/camera.dart';
@@ -24,7 +23,7 @@ class PoseDetectionEngine {
           ),
         );
 
-  final PoseDetector _detector;
+  final mlkit.PoseDetector _detector;
   bool _closed = false;
 
   Future<PoseObservation?> detect(
@@ -59,7 +58,7 @@ class PoseDetectionEngine {
     // detector-backed person track before presenting a coaching result.
     final pose = poses.first;
     final raw = pose.landmarks;
-    final points = <PoseJoint, PoseLandmark>{};
+    final points = <motion.PoseJoint, motion.PoseLandmark>{};
     final left = _side(raw, left: true);
     final right = _side(raw, left: false);
     final leftScore = left.values.fold<double>(0, (sum, p) => sum + p.confidence);
@@ -70,10 +69,10 @@ class PoseDetectionEngine {
         .where((point) => point.likelihood >= 0.2)
         .toList(growable: false);
     if (all.length < 3) return null;
-    final minX = all.map((point) => point.x).reduce(math.min);
-    final maxX = all.map((point) => point.x).reduce(math.max);
-    final minY = all.map((point) => point.y).reduce(math.min);
-    final maxY = all.map((point) => point.y).reduce(math.max);
+    final minX = all.map((point) => point.x).reduce((a, b) => a < b ? a : b);
+    final maxX = all.map((point) => point.x).reduce((a, b) => a > b ? a : b);
+    final minY = all.map((point) => point.y).reduce((a, b) => a < b ? a : b);
+    final maxY = all.map((point) => point.y).reduce((a, b) => a > b ? a : b);
     final leftEdge = (minX / image.width).clamp(0.0, 1.0).toDouble();
     final topEdge = (minY / image.height).clamp(0.0, 1.0).toDouble();
     final rightEdge = (maxX / image.width).clamp(0.0, 1.0).toDouble();
@@ -110,8 +109,8 @@ class PoseDetectionEngine {
       final point = raw[type];
       if (point == null) return;
       result[joint] = motion.PoseLandmark(
-        x: point.x / 1.0,
-        y: point.y / 1.0,
+        x: point.x.toDouble(),
+        y: point.y.toDouble(),
         confidence: point.likelihood,
       );
     }

@@ -2043,6 +2043,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                                  },
                                  lostTrackIds: _multiTargetSelection.lostTrackIds,
                                  faceLandmarks: _faceLandmarks,
+                                 poseLandmarks: _poseLandmarks,
                               ),
                               child: const SizedBox.expand(),
                             ),

@@ -59,8 +59,8 @@ class PoseDetectionEngine {
     final pose = poses.first;
     final raw = pose.landmarks;
     final points = <motion.PoseJoint, motion.PoseLandmark>{};
-    final left = _side(raw, left: true);
-    final right = _side(raw, left: false);
+    final left = _side(raw, left: true, width: image.width, height: image.height);
+    final right = _side(raw, left: false, width: image.width, height: image.height);
     final leftScore = left.values.fold<double>(0, (sum, p) => sum + p.confidence);
     final rightScore = right.values.fold<double>(0, (sum, p) => sum + p.confidence);
     points.addAll(leftScore >= rightScore ? left : right);
@@ -93,6 +93,8 @@ class PoseDetectionEngine {
   Map<motion.PoseJoint, motion.PoseLandmark> _side(
     Map<mlkit.PoseLandmarkType, mlkit.PoseLandmark> raw, {
     required bool left,
+    required int width,
+    required int height,
   }) {
     final hipType = left ? mlkit.PoseLandmarkType.leftHip : mlkit.PoseLandmarkType.rightHip;
     final kneeType = left ? mlkit.PoseLandmarkType.leftKnee : mlkit.PoseLandmarkType.rightKnee;
@@ -109,8 +111,8 @@ class PoseDetectionEngine {
       final point = raw[type];
       if (point == null) return;
       result[joint] = motion.PoseLandmark(
-        x: point.x.toDouble(),
-        y: point.y.toDouble(),
+        x: point.x / width,
+        y: point.y / height,
         confidence: point.likelihood,
       );
     }

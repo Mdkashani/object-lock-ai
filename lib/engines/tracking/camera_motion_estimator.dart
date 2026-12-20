@@ -9,12 +9,12 @@ import 'dart:typed_data';
 class CameraMotionEstimator {
   CameraMotionEstimator({
     this.maximumDimension = 48,
-    this.maximumSearchPixels = 12,
+    this.maximumSearchCells = 6,
     this.maximumMeanResidual = 24,
     this.minimumUniquenessMargin = 2,
   }) {
     if (maximumDimension < 12 ||
-        maximumSearchPixels < 1 ||
+        maximumSearchCells < 1 ||
         maximumMeanResidual < 1 ||
         minimumUniquenessMargin < 1) {
       throw ArgumentError('Camera motion estimator limits must be positive.');
@@ -22,7 +22,7 @@ class CameraMotionEstimator {
   }
 
   final int maximumDimension;
-  final int maximumSearchPixels;
+  final int maximumSearchCells;
   final int maximumMeanResidual;
   final int minimumUniquenessMargin;
 
@@ -75,8 +75,8 @@ class CameraMotionEstimator {
       return const CameraMotionEstimate.unavailable();
     }
 
-    final maxDx = math.min(maximumSearchPixels ~/ step, columns ~/ 5).toInt();
-    final maxDy = math.min(maximumSearchPixels ~/ step, rows ~/ 5).toInt();
+    final maxDx = math.min(maximumSearchCells, columns ~/ 5).toInt();
+    final maxDy = math.min(maximumSearchCells, rows ~/ 5).toInt();
     if (maxDx == 0 && maxDy == 0) {
       _store(samples, width, height, step, columns, rows);
       return const CameraMotionEstimate.unavailable();

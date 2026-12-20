@@ -20,6 +20,7 @@ import 'engines/identity/face_embedding_engine.dart';
 import 'engines/identity/face_identity_repository.dart';
 import 'engines/motion/motion_analyzer.dart';
 import 'engines/tracking/multi_person_tracker.dart';
+import 'engines/tracking/camera_motion_estimator.dart';
 import 'core/geometry/normalized_rect.dart';
 import 'engines/tracking/object_reidentification.dart';
 import 'features/live_camera/camera_session_state.dart';
@@ -93,6 +94,8 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     minimumInterval: const Duration(milliseconds: 400),
   );
   final MotionAnalyzer _motionAnalyzer = MotionAnalyzer();
+  final CameraMotionEstimator _cameraMotionEstimator =
+      CameraMotionEstimator();
   final Stopwatch _frameClock = Stopwatch()..start();
 
   Future<void>? _processingFrame;
@@ -161,6 +164,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     }
     _personTracker.reset();
     _motionAnalyzer.reset();
+    _cameraMotionEstimator.reset();
     _motionFrameGate.reset();
     _lastMotionUiUpdateMs = -1;
     _trackedPeople = const [];
@@ -367,6 +371,19 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     }
 
     final nowMs = _frameClock.elapsedMilliseconds;
+    final lumaPlane = image.planes.first;
+    var cameraMotion = const CameraMotionEstimate.unavailable();
+    try {
+      cameraMotion = _cameraMotionEstimator.estimate(
+        width: image.width,
+        height: image.height,
+        luma: lumaPlane.bytes,
+        rowStride: lumaPlane.bytesPerRow,
+        pixelStride: lumaPlane.bytesPerPixel ?? 1,
+      );
+    } catch (_) {
+      // Camera-motion compensation is optional; detection must continue.
+    }
     if (_faceFrameGate.tryStart(nowMs)) {
       final faceProcessing = _processFaceFrame(image, controller, generation);
       _faceProcessing = faceProcessing;
@@ -379,7 +396,6 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     }
     if (_motionFrameGate.tryStart(nowMs)) {
       try {
-        final lumaPlane = image.planes.first;
         final motion = _motionAnalyzer.analyze(
           width: image.width,
           height: image.height,
@@ -415,6 +431,8 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       controller,
       generation,
       fromVideoRecording: fromVideoRecording,
+      cameraMotionDx: cameraMotion.isReliable ? cameraMotion.dxNormalized : 0,
+      cameraMotionDy: cameraMotion.isReliable ? cameraMotion.dyNormalized : 0,
     );
     _processingFrame = processing;
     unawaited(processing.whenComplete(() {
@@ -782,6 +800,8 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     CameraController controller,
     int generation, {
     bool fromVideoRecording = false,
+    double cameraMotionDx = 0,
+    double cameraMotionDy = 0,
   }) async {
     try {
       final rotation = _frameRotation(image, controller);
@@ -823,6 +843,8 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       final tracked = _personTracker.update(
         detections,
         timestampMs: frameTimestamp,
+        cameraMotionDx: cameraMotionDx,
+        cameraMotionDy: cameraMotionDy,
       );
       // Keep tap hit-testing and detection boxes tied to the same analyzed frame.
       if (fromVideoRecording) _videoFramesProcessed++;
@@ -1044,6 +1066,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       _videoFramesProcessed = 0;
       _videoFrameErrors = 0;
       _motionAnalyzer.reset();
+      _cameraMotionEstimator.reset();
       _motionFrameGate.reset();
       _lastMotionUiUpdateMs = -1;
       final generation = ++_detectionGeneration;

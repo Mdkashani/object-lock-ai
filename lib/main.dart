@@ -16,9 +16,11 @@ import 'package:share_plus/share_plus.dart';
 import 'engines/detection/efficientdet_person_detector.dart';
 import 'engines/detection/face_landmark_detector.dart';
 import 'engines/detection/face_mask_detection_engine.dart';
+import 'engines/detection/pose_detection_engine.dart';
 import 'engines/identity/face_embedding_engine.dart';
 import 'engines/identity/face_identity_repository.dart';
 import 'engines/motion/motion_analyzer.dart';
+import 'engines/motion/exercise_motion_analyzer.dart';
 import 'engines/tracking/multi_person_tracker.dart';
 import 'engines/tracking/camera_motion_estimator.dart';
 import 'core/geometry/normalized_rect.dart';
@@ -94,6 +96,13 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     minimumInterval: const Duration(milliseconds: 400),
   );
   final MotionAnalyzer _motionAnalyzer = MotionAnalyzer();
+  final PoseDetectionEngine _poseDetectionEngine = PoseDetectionEngine();
+  ExerciseProfile _exerciseProfile = ExerciseProfile.squat;
+  late ExerciseMotionAnalyzer _exerciseAnalyzer =
+      ExerciseMotionAnalyzer(profile: _exerciseProfile);
+  final FrameProcessingGate _poseFrameGate = FrameProcessingGate(
+    minimumInterval: const Duration(milliseconds: 900),
+  );
   final CameraMotionEstimator _cameraMotionEstimator =
       CameraMotionEstimator();
   final Stopwatch _frameClock = Stopwatch()..start();
@@ -108,6 +117,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   Size? _detectionImageSize;
   String? _detectionMessage = 'در حال آماده‌سازی تشخیص سوژه…';
   String _motionMessage = 'در حال راه‌اندازی تحلیل حرکت…';
+  String _sportsMessage = 'تحلیل ورزشی غیرفعال است.';
+  bool _sportsAnalysisEnabled = false;
+  Map<PoseJoint, PoseLandmark> _poseLandmarks = const {};
   String _faceLandmarkMessage = 'در حال راه‌اندازی تشخیص نقاط چهره…';
   String _faceIdentityMessage = 'در حال راه‌اندازی تطبیق هویت چهره…';
   String _maskMessage = 'در حال راه‌اندازی تشخیص ماسک…';
@@ -166,6 +178,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     _motionAnalyzer.reset();
     _cameraMotionEstimator.reset();
     _motionFrameGate.reset();
+    _poseFrameGate.reset();
+    _exerciseAnalyzer.reset();
+    _poseLandmarks = const {};
     _lastMotionUiUpdateMs = -1;
     _trackedPeople = const [];
     _multiTargetSelection.clear();
@@ -894,6 +909,15 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
             ? 'تشخیص زنده فعال است • در آخرین فریم سوژه‌ای دیده نشد.'
             : 'تشخیص زنده فعال است • ${tracked.length} سوژه در حال ردیابی است.';
       });
+      if (_sportsAnalysisEnabled) {
+        _schedulePoseAnalysis(
+          image,
+          controller,
+          generation,
+          tracked,
+          frameTimestamp,
+        );
+      }
     } catch (error) {
       if (!mounted ||
           generation != _detectionGeneration ||
@@ -908,6 +932,117 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         }
       });
     }
+  }
+
+  void _schedulePoseAnalysis(
+    CameraImage image,
+    CameraController controller,
+    int generation,
+    List<TrackedPerson> tracked,
+    int timestampMs,
+  ) {
+    if (!_poseFrameGate.tryStart(timestampMs)) return;
+    unawaited(
+      _analyzeSelectedPose(
+        image,
+        controller,
+        generation,
+        tracked,
+        timestampMs,
+      ).whenComplete(_poseFrameGate.complete),
+    );
+  }
+
+  Future<void> _analyzeSelectedPose(
+    CameraImage image,
+    CameraController controller,
+    int generation,
+    List<TrackedPerson> tracked,
+    int timestampMs,
+  ) async {
+    final selectedId = _multiTargetSelection.activeTrackId;
+    TrackedPerson? selected;
+    for (final track in tracked) {
+      if (track.trackId == selectedId &&
+          track.detection.label.toLowerCase() == 'person') {
+        selected = track;
+        break;
+      }
+    }
+    if (selected == null) {
+      if (mounted) {
+        setState(() {
+          _poseLandmarks = const {};
+          _sportsMessage = 'برای تحلیل ورزشی، ابتدا یک شخص را انتخاب کنید.';
+        });
+      }
+      return;
+    }
+
+    try {
+      final observation = await _poseDetectionEngine.detect(
+        image,
+        rotationDegrees: _poseRotationDegrees(controller),
+      );
+      if (!mounted ||
+          generation != _detectionGeneration ||
+          !identical(controller, _cameraController)) {
+        return;
+      }
+      if (observation == null ||
+          _intersectionOverUnion(observation.bounds, selected.detection.box) < 0.12) {
+        setState(() {
+          _poseLandmarks = const {};
+          _sportsMessage =
+              'بدن سوژهٔ انتخاب‌شده به‌طور مطمئن تطبیق نشد؛ تکرار جدید شمرده نشد.';
+        });
+        return;
+      }
+
+      final result = _exerciseAnalyzer.analyze(
+        trackId: selected.trackId,
+        timestampMs: timestampMs,
+        landmarks: observation.landmarks,
+      );
+      setState(() {
+        _poseLandmarks = observation.landmarks;
+        _sportsMessage = result.isValid
+            ? '${_exerciseProfile.name} • ${result.repCount} تکرار • زاویه ${result.jointAngleDegrees!.round()}°'
+            : 'نقاط مفصلی کافی یا قابل‌اعتماد نیستند؛ شمارش متوقف شد.';
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _poseLandmarks = const {};
+        _sportsMessage = 'تحلیل وضعیت بدن ناموفق بود: $error';
+      });
+    }
+  }
+
+  int _poseRotationDegrees(CameraController controller) {
+    final compensation = switch (controller.value.deviceOrientation) {
+      DeviceOrientation.portraitUp => 0,
+      DeviceOrientation.landscapeLeft => 90,
+      DeviceOrientation.portraitDown => 180,
+      DeviceOrientation.landscapeRight => 270,
+    };
+    final sensor = controller.description.sensorOrientation;
+    final isFront =
+        controller.description.lensDirection == CameraLensDirection.front;
+    return isFront
+        ? (sensor + compensation) % 360
+        : (sensor - compensation + 360) % 360;
+  }
+
+  double _intersectionOverUnion(NormalizedRect a, NormalizedRect b) {
+    final left = a.left > b.left ? a.left : b.left;
+    final top = a.top > b.top ? a.top : b.top;
+    final right = a.right < b.right ? a.right : b.right;
+    final bottom = a.bottom < b.bottom ? a.bottom : b.bottom;
+    if (right <= left || bottom <= top) return 0;
+    final intersection = (right - left) * (bottom - top);
+    final union = a.width * a.height + b.width * b.height - intersection;
+    return union <= 0 ? 0 : intersection / union;
   }
 
   CameraFrameRotation? _frameRotation(
@@ -1463,6 +1598,51 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
               ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
+                title: const Text('تحلیل حرکت ورزشی'),
+                subtitle: const Text('پس از انتخاب یک شخص، زاویه مفصل و تکرار اسکوات، شنا یا جلو بازو را تحلیل می‌کند.'),
+                value: _sportsAnalysisEnabled,
+                onChanged: (_isVideoBusy) ? null : (enabled) {
+                  setState(() {
+                    _sportsAnalysisEnabled = enabled;
+                    _poseLandmarks = const {};
+                    _exerciseAnalyzer.reset();
+                    _sportsMessage = enabled
+                        ? 'یک شخص را انتخاب کنید؛ تحلیل وضعیت بدن آغاز می‌شود.'
+                        : 'تحلیل ورزشی غیرفعال است.';
+                  });
+                  setSheetState(() {});
+                },
+              ),
+              DropdownButtonFormField<ExerciseProfile>(
+                value: _exerciseProfile,
+                decoration: const InputDecoration(labelText: 'نوع تمرین'),
+                items: const [
+                  DropdownMenuItem(
+                    value: ExerciseProfile.squat,
+                    child: Text('اسکوات'),
+                  ),
+                  DropdownMenuItem(
+                    value: ExerciseProfile.pushUp,
+                    child: Text('شنا'),
+                  ),
+                  DropdownMenuItem(
+                    value: ExerciseProfile.bicepCurl,
+                    child: Text('جلو بازو'),
+                  ),
+                ],
+                onChanged: (profile) {
+                  if (profile == null) return;
+                  setState(() {
+                    _exerciseProfile = profile;
+                    _exerciseAnalyzer = ExerciseMotionAnalyzer(profile: profile);
+                    _poseLandmarks = const {};
+                    _sportsMessage = 'تمرین ${profile.name} انتخاب شد؛ حرکت کامل را اجرا کنید.';
+                  });
+                  setSheetState(() {});
+                },
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
                 title: const Text('ضبط خودکار صدای جداگانه'),
                 subtitle: const Text('فایل صوتی M4A هم‌زمان ذخیره می‌شود؛ این گزینه از ضبط بعدی اعمال می‌شود.'),
                 value: _automaticAudioRecording,
@@ -1635,6 +1815,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       await _faceLandmarkDetector.close();
       await _faceEmbeddingEngine.dispose();
       await _faceMaskDetectionEngine.dispose();
+      await _poseDetectionEngine.close();
     }
   }
 
@@ -2014,11 +2195,22 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                             padding: const EdgeInsets.only(top: 3, bottom: 8),
                             child: Align(
                               alignment: Alignment.centerLeft,
-                              child: Text(
-                                _motionMessage,
-                                maxLines: 1,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    _sportsMessage,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 10, color: Color(0xFFE5B982)),
+                                  ),
+                                  Text(
+                                    _motionMessage,
+                                    maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(fontSize: 10, color: Colors.white54),
+                                  ),
+                                ],
                               ),
                             ),
                           ),

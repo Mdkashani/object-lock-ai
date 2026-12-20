@@ -52,7 +52,7 @@ class CameraMotionEstimator {
     final step = math.max(
       1,
       (math.max(width, height) / maximumDimension).ceil(),
-    );
+    ).toInt();
     final columns = (width + step - 1) ~/ step;
     final rows = (height + step - 1) ~/ step;
     final samples = <int>[];
@@ -75,8 +75,8 @@ class CameraMotionEstimator {
       return const CameraMotionEstimate.unavailable();
     }
 
-    final maxDx = math.min(maximumSearchPixels ~/ step, columns ~/ 5);
-    final maxDy = math.min(maximumSearchPixels ~/ step, rows ~/ 5);
+    final maxDx = math.min(maximumSearchPixels ~/ step, columns ~/ 5).toInt();
+    final maxDy = math.min(maximumSearchPixels ~/ step, rows ~/ 5).toInt();
     if (maxDx == 0 && maxDy == 0) {
       _store(samples, width, height, step, columns, rows);
       return const CameraMotionEstimate.unavailable();

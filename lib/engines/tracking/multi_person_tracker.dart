@@ -158,9 +158,15 @@ class MultiPersonTracker {
   List<TrackedPerson> update(
     List<PersonDetection> detections, {
     required int timestampMs,
+    double cameraMotionDx = 0,
+    double cameraMotionDy = 0,
   }) {
     if (timestampMs < 0) {
       throw ArgumentError.value(timestampMs, 'timestampMs', 'Must be non-negative.');
+    }
+    if (!cameraMotionDx.isFinite || !cameraMotionDy.isFinite ||
+        cameraMotionDx.abs() > 1 || cameraMotionDy.abs() > 1) {
+      throw ArgumentError('Camera motion offsets must be finite normalized values.');
     }
     if (_lastTimestampMs != null && timestampMs < _lastTimestampMs!) {
       throw ArgumentError('Frame timestamps must be monotonic.');
@@ -198,7 +204,11 @@ class MultiPersonTracker {
 
         for (final trackId in unmatchedTrackIds) {
           final track = _tracks[trackId]!;
-          final predictedBox = track.predictBox(timestampMs);
+          final predictedBox = _translateBox(
+            track.predictBox(timestampMs),
+            cameraMotionDx,
+            cameraMotionDy,
+          );
           final score = _intersectionOverUnion(detection.box, predictedBox);
           if (track.label == detection.label &&
               score > 0 && score >= minimumIou && score > bestIou) {
@@ -294,6 +304,20 @@ class MultiPersonTracker {
 
     output.sort((a, b) => a.$1.compareTo(b.$1));
     return output.map((entry) => entry.$2).toList(growable: false);
+  }
+
+  NormalizedRect _translateBox(
+    NormalizedRect box,
+    double dx,
+    double dy,
+  ) {
+    if (dx == 0 && dy == 0) return box;
+    final left = (box.left + dx).clamp(0.0, 1.0).toDouble();
+    final top = (box.top + dy).clamp(0.0, 1.0).toDouble();
+    final right = (box.right + dx).clamp(0.0, 1.0).toDouble();
+    final bottom = (box.bottom + dy).clamp(0.0, 1.0).toDouble();
+    if (right <= left || bottom <= top) return box;
+    return NormalizedRect.fromLTRB(left, top, right, bottom);
   }
 
   NormalizedRect _smoothBox(NormalizedRect previous, NormalizedRect next) {

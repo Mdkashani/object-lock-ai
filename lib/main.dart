@@ -150,6 +150,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   bool _isVideoRecording = false;
   bool _isVideoBusy = false;
   int _videoFramesReceived = 0;
+  int _lastVideoFrameAtMs = -1;
+  bool _trackingFrameStale = false;
+  Timer? _recordingFrameWatchdog;
   int _videoFramesProcessed = 0;
   int _videoFrameErrors = 0;
   String? _lastVideoPath;
@@ -380,8 +383,12 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
 
     if (fromVideoRecording) {
       _videoFramesReceived++;
-      if (mounted && (_videoFramesReceived == 1 || _videoFramesReceived % 10 == 0)) {
-        setState(() {});
+      _lastVideoFrameAtMs = _frameClock.elapsedMilliseconds;
+      if (mounted &&
+          (_trackingFrameStale ||
+              _videoFramesReceived == 1 ||
+              _videoFramesReceived % 10 == 0)) {
+        setState(() => _trackingFrameStale = false);
       }
     }
 
@@ -1277,6 +1284,8 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       setState(() {
         _isVideoRecording = true;
         _isRecording = audioStarted;
+        _trackingFrameStale = false;
+        _lastVideoFrameAtMs = _frameClock.elapsedMilliseconds;
         _activeRecordingSession = session;
         _lastRecordingPath = audioStarted ? session?.audioPath : null;
         _videoMessage = microphoneWarning ??
@@ -1286,7 +1295,10 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                     ? 'ویدئو بدون صدای میکروفون در حال ضبط است.'
                     : 'ضبط ویدئو فعال است؛ ضبط صدا در تنظیمات غیرفعال شده است.');
       });
+      _startRecordingFrameWatchdog();
     } catch (error) {
+      _recordingFrameWatchdog?.cancel();
+      _recordingFrameWatchdog = null;
       String? recoveredAudioPath;
       DateTime? recoveredAudioStoppedAt;
       if (audioStarted) {
@@ -1334,6 +1346,29 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     }
   }
 
+  void _startRecordingFrameWatchdog() {
+    _recordingFrameWatchdog?.cancel();
+    _recordingFrameWatchdog = Timer.periodic(
+      const Duration(milliseconds: 500),
+      (_) {
+        if (!mounted || !_isVideoRecording || _trackingFrameStale) return;
+        final lastFrameAt = _lastVideoFrameAtMs;
+        if (lastFrameAt < 0 ||
+            _frameClock.elapsedMilliseconds - lastFrameAt < 1500) {
+          return;
+        }
+        setState(() {
+          _trackingFrameStale = true;
+          _poseLandmarks = const {};
+          _sportsMessage =
+              'تحلیل ورزشی متوقف شد؛ فریم زندهٔ دوربین دریافت نمی‌شود.';
+          _detectionMessage =
+              'فریم زنده حین ضبط بیش از ۱٫۵ ثانیه نرسیده؛ کادرهای قدیمی پنهان شدند.';
+        });
+      },
+    );
+  }
+
   Future<void> _stopVideoRecording({bool resumeDetection = true}) =>
       _cameraOperations.run(() => _stopVideoRecordingNow(resumeDetection: resumeDetection));
 
@@ -1341,6 +1376,8 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     final controller = _cameraController;
     if (_isVideoBusy || !_isVideoRecording || controller == null) return;
     setState(() => _isVideoBusy = true);
+    _recordingFrameWatchdog?.cancel();
+    _recordingFrameWatchdog = null;
     String? audioPath;
     String? audioWarning;
     DateTime? audioStoppedAt;
@@ -1806,7 +1843,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       // Disposal must continue even when a platform recording cannot be recovered.
     } finally {
       try {
-        await _recorder.dispose();
+        _recordingFrameWatchdog?.cancel();
+      _recordingFrameWatchdog = null;
+      await _recorder.dispose();
       } catch (_) {
         // Recorder disposal is best-effort during widget teardown.
       }
@@ -2032,16 +2071,16 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                           child: IgnorePointer(
                             child: CustomPaint(
                               painter: PersonOverlayPainter(
-                                people: _trackedPeople,
+                                people: _trackingFrameStale ? const [] : _trackedPeople,
                                 imageSize: _detectionImageSize!,
                                 mirror: _cameras.isNotEmpty && _cameras[_activeCameraIndex].lensDirection == CameraLensDirection.front,
-                                selectedTrackIds: _multiTargetSelection.selectedTrackIds,
-                                selectedTrackBoxes: _multiTargetSelection.boxes,
+                                selectedTrackIds: _trackingFrameStale ? const {} : _multiTargetSelection.selectedTrackIds,
+                                selectedTrackBoxes: _trackingFrameStale ? const {} : _multiTargetSelection.boxes,
                                 selectedTrackNames: {
                                    ..._recognizedTrackNames,
                                    ..._multiTargetSelection.names,
                                  },
-                                 lostTrackIds: _multiTargetSelection.lostTrackIds,
+                                 lostTrackIds: _trackingFrameStale ? const {} : _multiTargetSelection.lostTrackIds,
                                  faceLandmarks: _faceLandmarks,
                                  poseLandmarks: _poseLandmarks,
                               ),

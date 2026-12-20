@@ -82,10 +82,7 @@ class CameraMotionEstimator {
       return const CameraMotionEstimate.unavailable();
     }
 
-    var bestCost = double.infinity;
-    var secondCost = double.infinity;
-    var bestDx = 0;
-    var bestDy = 0;
+    final costs = <(double, int, int)>[];
     for (var dy = -maxDy; dy <= maxDy; dy++) {
       for (var dx = -maxDx; dx <= maxDx; dx++) {
         final cost = _translationCost(
@@ -96,28 +93,29 @@ class CameraMotionEstimator {
           dx,
           dy,
         );
-        if (cost == null) continue;
-        if (cost < bestCost) {
-          secondCost = bestCost;
-          bestCost = cost;
-          bestDx = dx;
-          bestDy = dy;
-        } else if ((dx - bestDx).abs() > 1 || (dy - bestDy).abs() > 1) {
-          if (cost < secondCost) secondCost = cost;
-        }
+        if (cost != null) costs.add((cost, dx, dy));
       }
     }
 
     _store(samples, width, height, step, columns, rows);
-    final uniqueness = secondCost - bestCost;
-    final reliable = bestCost <= maximumMeanResidual &&
+    if (costs.isEmpty) return const CameraMotionEstimate.unavailable();
+    costs.sort((a, b) => a.$1.compareTo(b.$1));
+    final best = costs.first;
+    final second = costs.skip(1).firstWhere(
+      (candidate) =>
+          (candidate.$2 - best.$2).abs() > 1 ||
+          (candidate.$3 - best.$3).abs() > 1,
+      orElse: () => (double.infinity, 0, 0),
+    );
+    final uniqueness = second.$1 - best.$1;
+    final reliable = best.$1 <= maximumMeanResidual &&
         uniqueness >= minimumUniquenessMargin;
     if (!reliable) return const CameraMotionEstimate.unavailable();
 
     return CameraMotionEstimate(
-      dxNormalized: bestDx * step / width,
-      dyNormalized: bestDy * step / height,
-      meanResidual: bestCost,
+      dxNormalized: best.$2 * step / width,
+      dyNormalized: best.$3 * step / height,
+      meanResidual: best.$1,
       uniquenessMargin: uniqueness,
       isReliable: true,
     );

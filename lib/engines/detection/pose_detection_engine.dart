@@ -1,0 +1,187 @@
+import 'dart:io';
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:camera/camera.dart';
+import 'package:flutter/widgets.dart';
+import 'package:google_mlkit_commons/google_mlkit_commons.dart';
+import 'package:google_mlkit_pose_detection/google_mlkit_pose_detection.dart';
+
+import '../../core/geometry/normalized_rect.dart';
+import '../motion/exercise_motion_analyzer.dart';
+
+/// Android on-device pose detector for the currently most prominent person.
+///
+/// The camera plugin supplies YUV420 planes. ML Kit's byte-input contract uses
+/// NV21 on Android, so this adapter performs an explicit stride-aware
+/// YUV420-to-NV21 conversion before inference.
+class PoseDetectionEngine {
+  PoseDetectionEngine()
+      : _detector = PoseDetector(
+          options: PoseDetectorOptions(
+            mode: PoseDetectionMode.stream,
+            model: PoseDetectionModel.base,
+          ),
+        );
+
+  final PoseDetector _detector;
+  bool _closed = false;
+
+  Future<PoseObservation?> detect(
+    CameraImage image, {
+    required int rotationDegrees,
+  }) async {
+    if (_closed) throw StateError('Pose detector is closed.');
+    if (!Platform.isAndroid) {
+      throw UnsupportedError('Live pose detection is currently Android-only.');
+    }
+    final rotation = InputImageRotationValue.fromRawValue(rotationDegrees);
+    if (rotation == null) {
+      throw ArgumentError.value(rotationDegrees, 'rotationDegrees');
+    }
+    final bytes = _yuv420ToNv21(image);
+    if (bytes == null) return null;
+
+    final input = InputImage.fromBytes(
+      bytes: bytes,
+      metadata: InputImageMetadata(
+        size: Size(image.width.toDouble(), image.height.toDouble()),
+        rotation: rotation,
+        format: InputImageFormat.nv21,
+        bytesPerRow: image.width,
+      ),
+    );
+    final poses = await _detector.processImage(input);
+    if (poses.isEmpty) return null;
+
+    // ML Kit Pose Detection returns the most prominent pose. Keep this
+    // limitation explicit; caller must associate its bounds with the selected
+    // detector-backed person track before presenting a coaching result.
+    final pose = poses.first;
+    final raw = pose.landmarks;
+    final points = <PoseJoint, PoseLandmark>{};
+    final left = _side(raw, left: true);
+    final right = _side(raw, left: false);
+    final leftScore = left.values.fold<double>(0, (sum, p) => sum + p.confidence);
+    final rightScore = right.values.fold<double>(0, (sum, p) => sum + p.confidence);
+    points.addAll(leftScore >= rightScore ? left : right);
+
+    final all = raw.values
+        .where((point) => point.likelihood >= 0.2)
+        .toList(growable: false);
+    if (all.length < 3) return null;
+    final minX = all.map((point) => point.x).reduce(math.min);
+    final maxX = all.map((point) => point.x).reduce(math.max);
+    final minY = all.map((point) => point.y).reduce(math.min);
+    final maxY = all.map((point) => point.y).reduce(math.max);
+    final leftEdge = (minX / image.width).clamp(0.0, 1.0).toDouble();
+    final topEdge = (minY / image.height).clamp(0.0, 1.0).toDouble();
+    final rightEdge = (maxX / image.width).clamp(0.0, 1.0).toDouble();
+    final bottomEdge = (maxY / image.height).clamp(0.0, 1.0).toDouble();
+    if (rightEdge <= leftEdge || bottomEdge <= topEdge) return null;
+
+    return PoseObservation(
+      landmarks: points,
+      bounds: NormalizedRect.fromLTRB(
+        leftEdge,
+        topEdge,
+        rightEdge,
+        bottomEdge,
+      ),
+    );
+  }
+
+  Map<PoseJoint, PoseLandmark> _side(
+    Map<PoseLandmarkType, dynamic> raw, {
+    required bool left,
+  }) {
+    final hipType = left ? PoseLandmarkType.leftHip : PoseLandmarkType.rightHip;
+    final kneeType = left ? PoseLandmarkType.leftKnee : PoseLandmarkType.rightKnee;
+    final ankleType = left ? PoseLandmarkType.leftAnkle : PoseLandmarkType.rightAnkle;
+    final shoulderType = left
+        ? PoseLandmarkType.leftShoulder
+        : PoseLandmarkType.rightShoulder;
+    final elbowType = left
+        ? PoseLandmarkType.leftElbow
+        : PoseLandmarkType.rightElbow;
+    final wristType = left ? PoseLandmarkType.leftWrist : PoseLandmarkType.rightWrist;
+    final result = <PoseJoint, PoseLandmark>{};
+    void add(PoseJoint joint, PoseLandmarkType type) {
+      final point = raw[type];
+      if (point == null) return;
+      result[joint] = PoseLandmark(
+        x: point.x / 1.0,
+        y: point.y / 1.0,
+        confidence: point.likelihood,
+      );
+    }
+    add(PoseJoint.shoulder, shoulderType);
+    add(PoseJoint.elbow, elbowType);
+    add(PoseJoint.wrist, wristType);
+    add(PoseJoint.hip, hipType);
+    add(PoseJoint.knee, kneeType);
+    add(PoseJoint.ankle, ankleType);
+    return result;
+  }
+
+  Uint8List? _yuv420ToNv21(CameraImage image) {
+    final width = image.width;
+    final height = image.height;
+    if (width <= 0 ||
+        height <= 0 ||
+        width.isOdd ||
+        height.isOdd ||
+        image.planes.length < 3) {
+      return null;
+    }
+    final yPlane = image.planes[0];
+    final uPlane = image.planes[1];
+    final vPlane = image.planes[2];
+    final ySize = width * height;
+    final chromaWidth = width ~/ 2;
+    final chromaHeight = height ~/ 2;
+    final output = Uint8List(ySize + chromaWidth * chromaHeight * 2);
+
+    for (var y = 0; y < height; y++) {
+      final row = y * yPlane.bytesPerRow;
+      for (var x = 0; x < width; x++) {
+        final index = row + x * (yPlane.bytesPerPixel ?? 1);
+        if (index >= yPlane.bytes.length) return null;
+        output[y * width + x] = yPlane.bytes[index];
+      }
+    }
+
+    var outputIndex = ySize;
+    for (var y = 0; y < chromaHeight; y++) {
+      for (var x = 0; x < chromaWidth; x++) {
+        final uIndex = y * uPlane.bytesPerRow +
+            x * (uPlane.bytesPerPixel ?? 1);
+        final vIndex = y * vPlane.bytesPerRow +
+            x * (vPlane.bytesPerPixel ?? 1);
+        if (uIndex >= uPlane.bytes.length || vIndex >= vPlane.bytes.length) {
+          return null;
+        }
+        // NV21 stores interleaved V then U chroma bytes.
+        output[outputIndex++] = vPlane.bytes[vIndex];
+        output[outputIndex++] = uPlane.bytes[uIndex];
+      }
+    }
+    return output;
+  }
+
+  Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    await _detector.close();
+  }
+}
+
+class PoseObservation {
+  const PoseObservation({
+    required this.landmarks,
+    required this.bounds,
+  });
+
+  final Map<PoseJoint, PoseLandmark> landmarks;
+  final NormalizedRect bounds;
+}

@@ -76,6 +76,28 @@ void main() {
       expect(partial.completedRepetition, isFalse);
     });
 
+    test('rejects a brief noisy dip that does not sustain the bottom phase', () {
+      final analyzer = ExerciseMotionAnalyzer(profile: ExerciseProfile.squat);
+      analyzer.analyze(
+        trackId: 1,
+        timestampMs: 1000,
+        landmarks: kneeAngle(180),
+      );
+      analyzer.analyze(
+        trackId: 1,
+        timestampMs: 1050,
+        landmarks: kneeAngle(90),
+      );
+      final returned = analyzer.analyze(
+        trackId: 1,
+        timestampMs: 1100,
+        landmarks: kneeAngle(180),
+      );
+
+      expect(returned.completedRepetition, isFalse);
+      expect(returned.repCount, 0);
+    });
+
     test('keeps repetition counts independent for each tracked person', () {
       final analyzer = ExerciseMotionAnalyzer(profile: ExerciseProfile.squat);
       analyzer.analyze(

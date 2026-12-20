@@ -254,10 +254,14 @@ class MultiPersonTracker {
           final elapsedMs = timestampMs - track.lastSeenMs;
           if (elapsedMs > 0) {
             final observedVelocityX =
-                (detection.box.centerX - track.lastDetectionBox.centerX) /
+                (detection.box.centerX -
+                    track.lastDetectionBox.centerX -
+                    cameraMotionDx) /
                     elapsedMs;
             final observedVelocityY =
-                (detection.box.centerY - track.lastDetectionBox.centerY) /
+                (detection.box.centerY -
+                    track.lastDetectionBox.centerY -
+                    cameraMotionDy) /
                     elapsedMs;
             track
               ..velocityX = track.velocityX * 0.25 + observedVelocityX * 0.75

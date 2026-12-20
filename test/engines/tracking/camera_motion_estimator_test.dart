@@ -60,6 +60,30 @@ void main() {
       expect(result.dyNormalized, closeTo(-4 / height, 0.035));
     });
 
+    test('search range scales to full-resolution camera frames', () {
+      const width = 1920;
+      const height = 1080;
+      final estimator = CameraMotionEstimator(maximumDimension: 48);
+      final first = texture(width, height);
+      estimator.estimate(
+        width: width,
+        height: height,
+        luma: first,
+        rowStride: width,
+      );
+      final moved = translate(first, width, height, 120, -80);
+      final result = estimator.estimate(
+        width: width,
+        height: height,
+        luma: moved,
+        rowStride: width,
+      );
+
+      expect(result.isReliable, isTrue);
+      expect(result.dxNormalized, closeTo(120 / width, 0.01));
+      expect(result.dyNormalized, closeTo(-80 / height, 0.01));
+    });
+
     test('rejects a textureless frame instead of inventing camera motion', () {
       final estimator = CameraMotionEstimator();
       final flat = Uint8List(64 * 48)..fillRange(0, 64 * 48, 100);

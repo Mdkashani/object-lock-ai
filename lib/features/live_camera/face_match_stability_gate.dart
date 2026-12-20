@@ -41,9 +41,8 @@ class FaceMatchStabilityGate {
       return minimumConsecutiveFrames == 1;
     }
 
-    previous
-      ..timestampMs = timestampMs
-      ..count++;
+    previous.timestampMs = timestampMs;
+    previous.count += 1;
     if (previous.count >= minimumConsecutiveFrames) {
       previous.confirmed = true;
     }

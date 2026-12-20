@@ -1010,6 +1010,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         trackId: selected.trackId,
         timestampMs: timestampMs,
         landmarks: observation.landmarks,
+        imageAspectRatio: image.width / image.height,
       );
       setState(() {
         _poseLandmarks = observation.landmarks;

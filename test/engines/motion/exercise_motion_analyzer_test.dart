@@ -142,6 +142,29 @@ void main() {
       expect(lowConfidence.repCount, 0);
     });
 
+    test('does not count a repetition across a long pose-observation gap', () {
+      final analyzer = ExerciseMotionAnalyzer(profile: ExerciseProfile.squat);
+      analyzer.analyze(
+        trackId: 1,
+        timestampMs: 1000,
+        landmarks: kneeAngle(180),
+      );
+      analyzer.analyze(
+        trackId: 1,
+        timestampMs: 1200,
+        landmarks: kneeAngle(90),
+      );
+      final afterGap = analyzer.analyze(
+        trackId: 1,
+        timestampMs: 4000,
+        landmarks: kneeAngle(180),
+      );
+
+      expect(afterGap.completedRepetition, isFalse);
+      expect(afterGap.repCount, 0);
+      expect(afterGap.phase, ExercisePhase.ready);
+    });
+
     test('rejects out-of-order frames for the same track', () {
       final analyzer = ExerciseMotionAnalyzer(profile: ExerciseProfile.squat);
       analyzer.analyze(

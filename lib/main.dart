@@ -395,18 +395,6 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
 
     final nowMs = _frameClock.elapsedMilliseconds;
     final lumaPlane = image.planes.first;
-    var cameraMotion = const CameraMotionEstimate.unavailable();
-    try {
-      cameraMotion = _cameraMotionEstimator.estimate(
-        width: image.width,
-        height: image.height,
-        luma: lumaPlane.bytes,
-        rowStride: lumaPlane.bytesPerRow,
-        pixelStride: lumaPlane.bytesPerPixel ?? 1,
-      );
-    } catch (_) {
-      // Camera-motion compensation is optional; detection must continue.
-    }
     if (_faceFrameGate.tryStart(nowMs)) {
       final faceProcessing = _processFaceFrame(image, controller, generation);
       _faceProcessing = faceProcessing;
@@ -449,6 +437,21 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
 
     final timestampMs = _frameClock.elapsedMilliseconds;
     if (!_frameGate.tryStart(timestampMs)) return;
+    var cameraMotion = const CameraMotionEstimate.unavailable();
+    try {
+      // Estimate only on frames accepted by the detector gate. Otherwise
+      // skipped frames would reset the motion baseline and under-compensate
+      // the larger displacement between successive tracked observations.
+      cameraMotion = _cameraMotionEstimator.estimate(
+        width: image.width,
+        height: image.height,
+        luma: lumaPlane.bytes,
+        rowStride: lumaPlane.bytesPerRow,
+        pixelStride: lumaPlane.bytesPerPixel ?? 1,
+      );
+    } catch (_) {
+      // Camera-motion compensation is optional; detection must continue.
+    }
     final processing = _processPersonFrame(
       image,
       controller,

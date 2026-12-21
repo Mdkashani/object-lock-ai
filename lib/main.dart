@@ -9,6 +9,7 @@ import 'package:flutter_litert/flutter_litert.dart'
 
 import 'package:camera/camera.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart' show DeviceOrientation;
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import 'package:share_plus/share_plus.dart';

@@ -121,6 +121,49 @@ void main() {
       expect(analyzer.repCountFor(2), 0);
     });
 
+    test('resets repetition continuity when required landmarks drop out', () {
+      final analyzer = ExerciseMotionAnalyzer(profile: ExerciseProfile.squat);
+      analyzer.analyze(trackId: 1, timestampMs: 1000, landmarks: kneeAngle(180));
+      analyzer.analyze(trackId: 1, timestampMs: 1100, landmarks: kneeAngle(90));
+
+      final invalid = analyzer.analyze(
+        trackId: 1,
+        timestampMs: 1200,
+        landmarks: {
+          PoseJoint.hip: point(0, 0, 0.1),
+          PoseJoint.knee: point(0, 1),
+          PoseJoint.ankle: point(1, 1),
+        },
+      );
+      final returned = analyzer.analyze(
+        trackId: 1,
+        timestampMs: 1600,
+        landmarks: kneeAngle(180),
+      );
+
+      expect(invalid.isValid, isFalse);
+      expect(invalid.phase, ExercisePhase.awaitingStart);
+      expect(returned.completedRepetition, isFalse);
+      expect(returned.repCount, 0);
+    });
+
+    test('counts one track complete while keeping another track independent', () {
+      final analyzer = ExerciseMotionAnalyzer(profile: ExerciseProfile.squat);
+      analyzer.analyze(trackId: 1, timestampMs: 1000, landmarks: kneeAngle(180));
+      analyzer.analyze(trackId: 2, timestampMs: 1000, landmarks: kneeAngle(180));
+      analyzer.analyze(trackId: 1, timestampMs: 1100, landmarks: kneeAngle(90));
+      analyzer.analyze(trackId: 1, timestampMs: 1300, landmarks: kneeAngle(130));
+      final completed = analyzer.analyze(
+        trackId: 1,
+        timestampMs: 1500,
+        landmarks: kneeAngle(180),
+      );
+
+      expect(completed.completedRepetition, isTrue);
+      expect(analyzer.repCountFor(1), 1);
+      expect(analyzer.repCountFor(2), 0);
+    });
+
     test('ignores low-confidence or missing landmarks without counting', () {
       final analyzer = ExerciseMotionAnalyzer(profile: ExerciseProfile.squat);
       analyzer.analyze(

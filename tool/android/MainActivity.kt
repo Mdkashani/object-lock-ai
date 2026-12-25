@@ -19,6 +19,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
+import kotlin.math.abs
 
 class MainActivity : FlutterActivity() {
     private val channelName = "object_lock_ai/recording_export"
@@ -206,7 +207,7 @@ class MainActivity : FlutterActivity() {
             muxer.stop()
             muxerStarted = false
             require(output.isFile && output.length() > 0L) { "Muxed MP4 output is empty." }
-            verifyMuxedOutput(output)
+            verifyMuxedOutput(output, audioStartOffsetMs)
         } catch (error: Exception) {
             output.delete()
             throw error
@@ -220,7 +221,7 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun verifyMuxedOutput(output: File) {
+    private fun verifyMuxedOutput(output: File, expectedAudioOffsetMs: Long) {
         val extractor = MediaExtractor()
         try {
             extractor.setDataSource(output.absolutePath)
@@ -230,17 +231,25 @@ class MainActivity : FlutterActivity() {
             extractor.selectTrack(audioTrack)
             var videoSamples = 0L
             var audioSamples = 0L
+            var videoFirstPresentationTimeUs = -1L
+            var audioFirstPresentationTimeUs = -1L
             var videoLastPresentationTimeUs = -1L
             var audioLastPresentationTimeUs = -1L
             while (extractor.sampleTrackIndex >= 0) {
                 when (extractor.sampleTrackIndex) {
                     videoTrack -> {
                         videoSamples += 1
+                        if (videoFirstPresentationTimeUs < 0L) {
+                            videoFirstPresentationTimeUs = extractor.sampleTime
+                        }
                         videoLastPresentationTimeUs =
                             maxOf(videoLastPresentationTimeUs, extractor.sampleTime)
                     }
                     audioTrack -> {
                         audioSamples += 1
+                        if (audioFirstPresentationTimeUs < 0L) {
+                            audioFirstPresentationTimeUs = extractor.sampleTime
+                        }
                         audioLastPresentationTimeUs =
                             maxOf(audioLastPresentationTimeUs, extractor.sampleTime)
                     }
@@ -264,6 +273,12 @@ class MainActivity : FlutterActivity() {
             }
             require(videoDurationUs > 0L && audioDurationUs > 0L) {
                 "Muxed MP4 must contain valid audio and video presentation timelines."
+            }
+            val actualAudioOffsetUs =
+                audioFirstPresentationTimeUs - videoFirstPresentationTimeUs
+            val expectedAudioOffsetUs = expectedAudioOffsetMs * 1000L
+            require(abs(actualAudioOffsetUs - expectedAudioOffsetUs) <= 100_000L) {
+                "Muxed audio/video start offset differs from the measured offset by more than 100 ms."
             }
         } finally {
             extractor.release()

@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:camera/camera.dart';
 import 'package:flutter/widgets.dart';
@@ -8,6 +7,7 @@ import 'package:google_mlkit_pose_detection/google_mlkit_pose_detection.dart' as
 
 import '../../core/geometry/normalized_rect.dart';
 import '../motion/exercise_motion_analyzer.dart' as motion;
+import 'yuv420_nv21_converter.dart';
 
 /// Android on-device pose detector for the currently most prominent person.
 ///
@@ -38,7 +38,25 @@ class PoseDetectionEngine {
     if (rotation == null) {
       throw ArgumentError.value(rotationDegrees, 'rotationDegrees');
     }
-    final bytes = _yuv420ToNv21(image);
+    final bytes = Yuv420Nv21Converter.convert(
+      width: image.width,
+      height: image.height,
+      y: Yuv420PlaneData(
+        bytes: image.planes[0].bytes,
+        bytesPerRow: image.planes[0].bytesPerRow,
+        bytesPerPixel: image.planes[0].bytesPerPixel ?? 1,
+      ),
+      u: Yuv420PlaneData(
+        bytes: image.planes[1].bytes,
+        bytesPerRow: image.planes[1].bytesPerRow,
+        bytesPerPixel: image.planes[1].bytesPerPixel ?? 1,
+      ),
+      v: Yuv420PlaneData(
+        bytes: image.planes[2].bytes,
+        bytesPerRow: image.planes[2].bytesPerRow,
+        bytesPerPixel: image.planes[2].bytesPerPixel ?? 1,
+      ),
+    );
     if (bytes == null) return null;
 
     final input = InputImage.fromBytes(
@@ -125,50 +143,6 @@ class PoseDetectionEngine {
     return result;
   }
 
-  Uint8List? _yuv420ToNv21(CameraImage image) {
-    final width = image.width;
-    final height = image.height;
-    if (width <= 0 ||
-        height <= 0 ||
-        width.isOdd ||
-        height.isOdd ||
-        image.planes.length < 3) {
-      return null;
-    }
-    final yPlane = image.planes[0];
-    final uPlane = image.planes[1];
-    final vPlane = image.planes[2];
-    final ySize = width * height;
-    final chromaWidth = width ~/ 2;
-    final chromaHeight = height ~/ 2;
-    final output = Uint8List(ySize + chromaWidth * chromaHeight * 2);
-
-    for (var y = 0; y < height; y++) {
-      final row = y * yPlane.bytesPerRow;
-      for (var x = 0; x < width; x++) {
-        final index = row + x * (yPlane.bytesPerPixel ?? 1);
-        if (index >= yPlane.bytes.length) return null;
-        output[y * width + x] = yPlane.bytes[index];
-      }
-    }
-
-    var outputIndex = ySize;
-    for (var y = 0; y < chromaHeight; y++) {
-      for (var x = 0; x < chromaWidth; x++) {
-        final uIndex = y * uPlane.bytesPerRow +
-            x * (uPlane.bytesPerPixel ?? 1);
-        final vIndex = y * vPlane.bytesPerRow +
-            x * (vPlane.bytesPerPixel ?? 1);
-        if (uIndex >= uPlane.bytes.length || vIndex >= vPlane.bytes.length) {
-          return null;
-        }
-        // NV21 stores interleaved V then U chroma bytes.
-        output[outputIndex++] = vPlane.bytes[vIndex];
-        output[outputIndex++] = uPlane.bytes[uIndex];
-      }
-    }
-    return output;
-  }
 
   Future<void> close() async {
     if (_closed) return;

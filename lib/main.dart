@@ -102,7 +102,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   late ExerciseMotionAnalyzer _exerciseAnalyzer =
       ExerciseMotionAnalyzer(profile: _exerciseProfile);
   final FrameProcessingGate _poseFrameGate = FrameProcessingGate(
-    minimumInterval: const Duration(milliseconds: 900),
+    minimumInterval: const Duration(milliseconds: 250),
   );
   final CameraMotionEstimator _cameraMotionEstimator =
       CameraMotionEstimator();
@@ -402,7 +402,13 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     final nowMs = _frameClock.elapsedMilliseconds;
     final lumaPlane = image.planes.first;
     if (_faceFrameGate.tryStart(nowMs)) {
-      final faceProcessing = _processFaceFrame(image, controller, generation);
+      final faceProcessing = _processFaceFrame(
+        image,
+        controller,
+        generation,
+        frameTimestampMs: nowMs,
+        fromVideoRecording: fromVideoRecording,
+      );
       _faceProcessing = faceProcessing;
       unawaited(faceProcessing.whenComplete(() {
         _faceFrameGate.complete();
@@ -510,8 +516,10 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   Future<void> _processFaceFrame(
     CameraImage image,
     CameraController controller,
-    int generation,
-  ) async {
+    int generation, {
+    required int frameTimestampMs,
+    required bool fromVideoRecording,
+  }) async {
     try {
       final rotation = _frameRotation(image, controller);
       final faces = await _faceLandmarkDetector.detect(image, rotation: rotation);
@@ -537,6 +545,11 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       }
       if (!mounted || generation != _detectionGeneration ||
           !identical(controller, _cameraController)) {
+        return;
+      }
+      if (fromVideoRecording &&
+          (_trackingFrameStale ||
+              _frameClock.elapsedMilliseconds - frameTimestampMs >= 1500)) {
         return;
       }
 
@@ -1388,6 +1401,11 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         setState(() {
           _trackingFrameStale = true;
           _poseLandmarks = const {};
+          _faceLandmarks = const [];
+          _maskObservations = const [];
+          _latestFaceEmbeddings = const [];
+          _faceIdentityMessage =
+              'به‌دلیل توقف جریان فریم، نمایش اطلاعات چهره موقتاً متوقف شد.';
           _sportsMessage =
               'تحلیل ورزشی متوقف شد؛ فریم زندهٔ دوربین دریافت نمی‌شود.';
           _frameDiagnosticsMessage =
@@ -2111,8 +2129,12 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                                    ..._multiTargetSelection.names,
                                  },
                                  lostTrackIds: _trackingFrameStale ? const {} : _multiTargetSelection.lostTrackIds,
-                                 faceLandmarks: _faceLandmarks,
-                                 poseLandmarks: _poseLandmarks,
+                                 faceLandmarks: _trackingFrameStale
+                                     ? const []
+                                     : _faceLandmarks,
+                                 poseLandmarks: _trackingFrameStale
+                                     ? const {}
+                                     : _poseLandmarks,
                               ),
                               child: const SizedBox.expand(),
                             ),

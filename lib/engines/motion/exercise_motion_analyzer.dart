@@ -175,6 +175,7 @@ class ExerciseMotionAnalyzer {
         !_isUsable(first) ||
         !_isUsable(vertex) ||
         !_isUsable(last)) {
+      _resetCycleContinuity(state);
       return ExerciseMotionResult(
         trackId: trackId,
         repCount: state.repCount,
@@ -191,6 +192,7 @@ class ExerciseMotionAnalyzer {
       imageAspectRatio: imageAspectRatio,
     );
     if (angle == null) {
+      _resetCycleContinuity(state);
       return ExerciseMotionResult(
         trackId: trackId,
         repCount: state.repCount,
@@ -246,6 +248,13 @@ class ExerciseMotionAnalyzer {
       point.y.isFinite &&
       point.confidence.isFinite &&
       point.confidence >= minimumLandmarkConfidence;
+
+  void _resetCycleContinuity(_TrackExerciseState state) {
+    state
+      ..phase = ExercisePhase.awaitingStart
+      ..cycleStartedAtMs = null
+      ..bottomStartedAtMs = null;
+  }
 
   void resetTrack(int trackId) => _states.remove(trackId);
 

@@ -153,7 +153,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   bool _isVideoRecording = false;
   bool _isVideoBusy = false;
   int _videoFramesReceived = 0;
-  int _lastVideoFrameAtMs = -1;
+  int _lastVideoFrameProcessedAtMs = -1;
   bool _trackingFrameStale = false;
   Timer? _recordingFrameWatchdog;
   int _videoFramesProcessed = 0;
@@ -386,13 +386,11 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
 
     if (fromVideoRecording) {
       _videoFramesReceived++;
-      _lastVideoFrameAtMs = _frameClock.elapsedMilliseconds;
+      // A raw CameraX callback is not proof that detection is advancing.
+      // Only a successful detector result clears the stale-overlay state.
       if (mounted &&
-          (_trackingFrameStale ||
-              _videoFramesReceived == 1 ||
-              _videoFramesReceived % 10 == 0)) {
+          (_videoFramesReceived == 1 || _videoFramesReceived % 10 == 0)) {
         setState(() {
-          _trackingFrameStale = false;
           _frameDiagnosticsMessage =
               'فریم دریافتی: $_videoFramesReceived • تحلیل‌شده: $_videoFramesProcessed • خطا: $_videoFrameErrors';
         });
@@ -937,12 +935,14 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       );
 
       setState(() {
+        _trackingFrameStale = false;
         _trackedPeople = tracked;
         _detectionImageSize = imageSize;
         _detectionMessage = tracked.isEmpty
             ? 'تشخیص زنده فعال است • در آخرین فریم سوژه‌ای دیده نشد.'
             : 'تشخیص زنده فعال است • ${tracked.length} سوژه در حال ردیابی است.';
         if (fromVideoRecording) {
+          _lastVideoFrameProcessedAtMs = frameTimestamp;
           _frameDiagnosticsMessage =
               'فریم دریافتی: $_videoFramesReceived • تحلیل‌شده: $_videoFramesProcessed • خطا: $_videoFrameErrors';
         }
@@ -954,6 +954,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
           generation,
           tracked,
           frameTimestamp,
+          fromVideoRecording: fromVideoRecording,
         );
       }
     } catch (error) {
@@ -979,8 +980,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     CameraController controller,
     int generation,
     List<TrackedPerson> tracked,
-    int timestampMs,
-  ) {
+    int timestampMs, {
+    required bool fromVideoRecording,
+  }) {
     if (!_poseFrameGate.tryStart(timestampMs)) return;
     final processing = _analyzeSelectedPose(
       image,
@@ -988,6 +990,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       generation,
       tracked,
       timestampMs,
+      fromVideoRecording: fromVideoRecording,
     );
     _poseProcessing = processing;
     unawaited(processing.whenComplete(() {
@@ -1003,8 +1006,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     CameraController controller,
     int generation,
     List<TrackedPerson> tracked,
-    int timestampMs,
-  ) async {
+    int timestampMs, {
+    required bool fromVideoRecording,
+  }) async {
     final selectedId = _multiTargetSelection.activeTrackId;
     TrackedPerson? selected;
     for (final track in tracked) {
@@ -1034,8 +1038,34 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
           !identical(controller, _cameraController)) {
         return;
       }
+
+      TrackedPerson? currentSelected;
+      for (final track in _trackedPeople) {
+        if (track.trackId == selected.trackId &&
+            track.detection.label.toLowerCase() == 'person') {
+          currentSelected = track;
+          break;
+        }
+      }
+      final frameIsFresh = _sportsAnalysisEnabled &&
+          (!fromVideoRecording ||
+              (!_trackingFrameStale &&
+                  _frameClock.elapsedMilliseconds - timestampMs < 1500));
+      if (!shouldApplyPoseResult(
+        analyzedTrackId: selected.trackId,
+        activeTrackId: _multiTargetSelection.activeTrackId,
+        currentTrackId: currentSelected?.trackId,
+        frameIsFresh: frameIsFresh,
+      )) {
+        setState(() {
+          _poseLandmarks = const {};
+          _sportsMessage =
+              'نتیجهٔ تحلیل قدیمی یا متعلق به سوژهٔ قبلی بود و نادیده گرفته شد.';
+        });
+        return;
+      }
       if (observation == null ||
-          _intersectionOverUnion(observation.bounds, selected.detection.box) < 0.12) {
+          _intersectionOverUnion(observation.bounds, currentSelected!.detection.box) < 0.12) {
         setState(() {
           _poseLandmarks = const {};
           _sportsMessage =
@@ -1045,7 +1075,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       }
 
       final result = _exerciseAnalyzer.analyze(
-        trackId: selected.trackId,
+        trackId: currentSelected.trackId,
         timestampMs: timestampMs,
         landmarks: observation.landmarks,
         imageAspectRatio: image.width / image.height,
@@ -1326,7 +1356,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         _isVideoRecording = true;
         _isRecording = audioStarted;
         _trackingFrameStale = false;
-        _lastVideoFrameAtMs = _frameClock.elapsedMilliseconds;
+        _lastVideoFrameProcessedAtMs = _frameClock.elapsedMilliseconds;
         _activeRecordingSession = session;
         _lastRecordingPath = audioStarted ? session?.audioPath : null;
         _videoMessage = microphoneWarning ??
@@ -1393,9 +1423,10 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       const Duration(milliseconds: 500),
       (_) {
         if (!mounted || !_isVideoRecording || _trackingFrameStale) return;
-        final lastFrameAt = _lastVideoFrameAtMs;
-        if (lastFrameAt < 0 ||
-            _frameClock.elapsedMilliseconds - lastFrameAt < 1500) {
+        if (!isRecordingAnalysisStale(
+          nowMs: _frameClock.elapsedMilliseconds,
+          lastProcessedAtMs: _lastVideoFrameProcessedAtMs,
+        )) {
           return;
         }
         setState(() {
@@ -1407,11 +1438,11 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
           _faceIdentityMessage =
               'به‌دلیل توقف جریان فریم، نمایش اطلاعات چهره موقتاً متوقف شد.';
           _sportsMessage =
-              'تحلیل ورزشی متوقف شد؛ فریم زندهٔ دوربین دریافت نمی‌شود.';
+              'تحلیل ورزشی متوقف شد؛ تحلیل موفق فریم بیش از ۱٫۵ ثانیه به‌روز نشده است.';
           _frameDiagnosticsMessage =
-              'جریان فریم متوقف شد • دریافتی: $_videoFramesReceived • تحلیل‌شده: $_videoFramesProcessed';
+              'تحلیل فریم متوقف شد • دریافتی: $_videoFramesReceived • تحلیل‌شده: $_videoFramesProcessed';
           _detectionMessage =
-              'فریم زنده حین ضبط بیش از ۱٫۵ ثانیه نرسیده؛ کادرهای قدیمی پنهان شدند.';
+              'تحلیل فریم حین ضبط بیش از ۱٫۵ ثانیه به‌روز نشده؛ کادرهای قدیمی پنهان شدند.';
         });
       },
     );

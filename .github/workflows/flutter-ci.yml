@@ -2,7 +2,7 @@ name: Flutter CI
 
 on:
   push:
-    branches: [main, "fix/**"]
+    branches: [main]
   pull_request:
 
 permissions:
@@ -44,6 +44,13 @@ jobs:
         run: python3 tool/ensure_android_permissions.py
       - name: Resolve dependencies
         run: flutter pub get
+      - name: Cache verified model assets
+        uses: actions/cache@v5
+        with:
+          path: |
+            assets/object_detection/models
+            assets/face_detection_tflite/models
+          key: ${{ runner.os }}-verified-models-${{ hashFiles('pubspec.yaml') }}
       - name: Bundle EfficientDet-Lite0 model
         run: dart run object_detection:download_models --models efficientdet_lite0.tflite --no-pubspec
       - name: Bundle face detection, landmark, and embedding models

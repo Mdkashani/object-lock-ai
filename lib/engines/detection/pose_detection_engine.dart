@@ -34,6 +34,10 @@ class PoseDetectionEngine {
     if (!Platform.isAndroid) {
       throw UnsupportedError('Live pose detection is currently Android-only.');
     }
+    if (image.format.group != ImageFormatGroup.yuv420 ||
+        image.planes.length < 3) {
+      return null;
+    }
     final rotation = InputImageRotationValue.fromRawValue(rotationDegrees);
     if (rotation == null) {
       throw ArgumentError.value(rotationDegrees, 'rotationDegrees');

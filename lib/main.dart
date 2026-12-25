@@ -1027,6 +1027,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       }
       return;
     }
+    final selectedTrackId = selected.trackId;
 
     try {
       final observation = await _poseDetectionEngine.detect(
@@ -1041,7 +1042,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
 
       TrackedPerson? currentSelected;
       for (final track in _trackedPeople) {
-        if (track.trackId == selected.trackId &&
+        if (track.trackId == selectedTrackId &&
             track.detection.label.toLowerCase() == 'person') {
           currentSelected = track;
           break;
@@ -1052,7 +1053,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
               (!_trackingFrameStale &&
                   _frameClock.elapsedMilliseconds - timestampMs < 1500));
       if (!shouldApplyPoseResult(
-        analyzedTrackId: selected.trackId,
+        analyzedTrackId: selectedTrackId,
         activeTrackId: _multiTargetSelection.activeTrackId,
         currentTrackId: currentSelected?.trackId,
         frameIsFresh: frameIsFresh,
@@ -1064,8 +1065,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         });
         return;
       }
-      if (observation == null ||
-          _intersectionOverUnion(observation.bounds, currentSelected!.detection.box) < 0.12) {
+      if (currentSelected == null ||
+          observation == null ||
+          _intersectionOverUnion(observation.bounds, currentSelected.detection.box) < 0.12) {
         setState(() {
           _poseLandmarks = const {};
           _sportsMessage =

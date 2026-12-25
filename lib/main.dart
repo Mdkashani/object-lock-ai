@@ -1681,7 +1681,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                 },
               ),
               DropdownButtonFormField<ExerciseProfile>(
-                value: _exerciseProfile,
+                initialValue: _exerciseProfile,
                 decoration: const InputDecoration(labelText: 'نوع تمرین'),
                 items: const [
                   DropdownMenuItem(

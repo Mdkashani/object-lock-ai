@@ -43,6 +43,18 @@ void main() {
     });
   });
 
+  test('preserves a negative audio start offset when audio began first', () async {
+    await service.muxRecording(
+      videoPath: '/private/video.mp4',
+      audioPath: '/private/audio.m4a',
+      outputPath: '/private/muxed.mp4',
+      audioStartOffsetMs: -185,
+    );
+
+    expect(calls.single.method, 'muxRecording');
+    expect(calls.single.arguments['audioStartOffsetMs'], -185);
+  });
+
   test('exports the original audio track to the public Music collection', () async {
     final result = await service.exportAudioToMusic(
       sourcePath: '/private/audio.m4a',

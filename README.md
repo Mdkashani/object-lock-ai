@@ -30,12 +30,12 @@ The GitHub Actions workflow runs:
 3. Dependency resolution and model bundling.
 4. `flutter analyze`.
 5. `flutter test --reporter expanded`.
-6. Universal and split-per-ABI release APK builds.
-7. APK existence checks and artifact upload.
+6. ARM64-only (`arm64-v8a`) release APK build.
+7. ARM64 APK ABI verification and artifact upload.
 
 ## Current verification boundary
 
-The latest verified CI run for commit `92a321fde6f3eb35e96017d8619b823d2c1bd258` passed all workflow steps, including static analysis, unit tests, model conversion, and APK builds. It produced Universal, ARMv7, ARM64, and x86_64 APK artifacts.
+CI evidence is commit-specific. Always inspect the workflow run attached to the exact current branch head before treating a build as verified. The current workflow produces only an `arm64-v8a` APK; historical universal, ARMv7, or x86_64 artifacts do not describe the current build configuration.
 
 A successful CI run is not equivalent to physical-device validation. The following remain release gates:
 

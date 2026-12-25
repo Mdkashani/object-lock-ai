@@ -18,4 +18,58 @@ void main() {
   test('resuming never requests suspension', () {
     expect(shouldSuspendCameraForLifecycleState(AppLifecycleState.resumed), isFalse);
   });
+
+  test('marks stalled analysis stale even if raw camera callbacks continue', () {
+    expect(
+      isRecordingAnalysisStale(nowMs: 2000, lastProcessedAtMs: 100),
+      isTrue,
+    );
+    expect(
+      isRecordingAnalysisStale(nowMs: 2000, lastProcessedAtMs: 600),
+      isFalse,
+    );
+    expect(
+      isRecordingAnalysisStale(nowMs: 2000, lastProcessedAtMs: -1),
+      isTrue,
+    );
+  });
+
+  test('rejects delayed pose results after selection or frame changes', () {
+    expect(
+      shouldApplyPoseResult(
+        analyzedTrackId: 7,
+        activeTrackId: 7,
+        currentTrackId: 7,
+        frameIsFresh: true,
+      ),
+      isTrue,
+    );
+    expect(
+      shouldApplyPoseResult(
+        analyzedTrackId: 7,
+        activeTrackId: 8,
+        currentTrackId: 7,
+        frameIsFresh: true,
+      ),
+      isFalse,
+    );
+    expect(
+      shouldApplyPoseResult(
+        analyzedTrackId: 7,
+        activeTrackId: 7,
+        currentTrackId: null,
+        frameIsFresh: true,
+      ),
+      isFalse,
+    );
+    expect(
+      shouldApplyPoseResult(
+        analyzedTrackId: 7,
+        activeTrackId: 7,
+        currentTrackId: 7,
+        frameIsFresh: false,
+      ),
+      isFalse,
+    );
+  });
 }

@@ -9,6 +9,7 @@ import 'package:flutter_litert/flutter_litert.dart'
 
 import 'package:camera/camera.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart' show DeviceOrientation;
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import 'package:share_plus/share_plus.dart';
@@ -16,10 +17,13 @@ import 'package:share_plus/share_plus.dart';
 import 'engines/detection/efficientdet_person_detector.dart';
 import 'engines/detection/face_landmark_detector.dart';
 import 'engines/detection/face_mask_detection_engine.dart';
+import 'engines/detection/pose_detection_engine.dart';
 import 'engines/identity/face_embedding_engine.dart';
 import 'engines/identity/face_identity_repository.dart';
 import 'engines/motion/motion_analyzer.dart';
+import 'engines/motion/exercise_motion_analyzer.dart';
 import 'engines/tracking/multi_person_tracker.dart';
+import 'engines/tracking/camera_motion_estimator.dart';
 import 'core/geometry/normalized_rect.dart';
 import 'engines/tracking/object_reidentification.dart';
 import 'features/live_camera/camera_session_state.dart';
@@ -93,10 +97,20 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     minimumInterval: const Duration(milliseconds: 400),
   );
   final MotionAnalyzer _motionAnalyzer = MotionAnalyzer();
+  final PoseDetectionEngine _poseDetectionEngine = PoseDetectionEngine();
+  ExerciseProfile _exerciseProfile = ExerciseProfile.squat;
+  late ExerciseMotionAnalyzer _exerciseAnalyzer =
+      ExerciseMotionAnalyzer(profile: _exerciseProfile);
+  final FrameProcessingGate _poseFrameGate = FrameProcessingGate(
+    minimumInterval: const Duration(milliseconds: 250),
+  );
+  final CameraMotionEstimator _cameraMotionEstimator =
+      CameraMotionEstimator();
   final Stopwatch _frameClock = Stopwatch()..start();
 
   Future<void>? _processingFrame;
   Future<void>? _faceProcessing;
+  Future<void>? _poseProcessing;
   List<FaceLandmarkObservation> _faceLandmarks = const [];
   List<TrackedPerson> _trackedPeople = const [];
   final MultiTargetSelection _multiTargetSelection = MultiTargetSelection();
@@ -105,6 +119,10 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   Size? _detectionImageSize;
   String? _detectionMessage = 'در حال آماده‌سازی تشخیص سوژه…';
   String _motionMessage = 'در حال راه‌اندازی تحلیل حرکت…';
+  String _sportsMessage = 'تحلیل ورزشی غیرفعال است.';
+  String _frameDiagnosticsMessage = 'هنوز ضبطی انجام نشده است.';
+  bool _sportsAnalysisEnabled = false;
+  Map<PoseJoint, PoseLandmark> _poseLandmarks = const {};
   String _faceLandmarkMessage = 'در حال راه‌اندازی تشخیص نقاط چهره…';
   String _faceIdentityMessage = 'در حال راه‌اندازی تطبیق هویت چهره…';
   String _maskMessage = 'در حال راه‌اندازی تشخیص ماسک…';
@@ -135,6 +153,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   bool _isVideoRecording = false;
   bool _isVideoBusy = false;
   int _videoFramesReceived = 0;
+  int _lastVideoFrameProcessedAtMs = -1;
+  bool _trackingFrameStale = false;
+  Timer? _recordingFrameWatchdog;
   int _videoFramesProcessed = 0;
   int _videoFrameErrors = 0;
   String? _lastVideoPath;
@@ -161,7 +182,11 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     }
     _personTracker.reset();
     _motionAnalyzer.reset();
+    _cameraMotionEstimator.reset();
     _motionFrameGate.reset();
+    _poseFrameGate.reset();
+    _exerciseAnalyzer.reset();
+    _poseLandmarks = const {};
     _lastMotionUiUpdateMs = -1;
     _trackedPeople = const [];
     _multiTargetSelection.clear();
@@ -361,14 +386,27 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
 
     if (fromVideoRecording) {
       _videoFramesReceived++;
-      if (mounted && (_videoFramesReceived == 1 || _videoFramesReceived % 10 == 0)) {
-        setState(() {});
+      // A raw CameraX callback is not proof that detection is advancing.
+      // Only a successful detector result clears the stale-overlay state.
+      if (mounted &&
+          (_videoFramesReceived == 1 || _videoFramesReceived % 10 == 0)) {
+        setState(() {
+          _frameDiagnosticsMessage =
+              'فریم دریافتی: $_videoFramesReceived • تحلیل‌شده: $_videoFramesProcessed • خطا: $_videoFrameErrors';
+        });
       }
     }
 
     final nowMs = _frameClock.elapsedMilliseconds;
+    final lumaPlane = image.planes.first;
     if (_faceFrameGate.tryStart(nowMs)) {
-      final faceProcessing = _processFaceFrame(image, controller, generation);
+      final faceProcessing = _processFaceFrame(
+        image,
+        controller,
+        generation,
+        frameTimestampMs: nowMs,
+        fromVideoRecording: fromVideoRecording,
+      );
       _faceProcessing = faceProcessing;
       unawaited(faceProcessing.whenComplete(() {
         _faceFrameGate.complete();
@@ -379,7 +417,6 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     }
     if (_motionFrameGate.tryStart(nowMs)) {
       try {
-        final lumaPlane = image.planes.first;
         final motion = _motionAnalyzer.analyze(
           width: image.width,
           height: image.height,
@@ -410,11 +447,28 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
 
     final timestampMs = _frameClock.elapsedMilliseconds;
     if (!_frameGate.tryStart(timestampMs)) return;
+    var cameraMotion = const CameraMotionEstimate.unavailable();
+    try {
+      // Estimate only on frames accepted by the detector gate. Otherwise
+      // skipped frames would reset the motion baseline and under-compensate
+      // the larger displacement between successive tracked observations.
+      cameraMotion = _cameraMotionEstimator.estimate(
+        width: image.width,
+        height: image.height,
+        luma: lumaPlane.bytes,
+        rowStride: lumaPlane.bytesPerRow,
+        pixelStride: lumaPlane.bytesPerPixel ?? 1,
+      );
+    } catch (_) {
+      // Camera-motion compensation is optional; detection must continue.
+    }
     final processing = _processPersonFrame(
       image,
       controller,
       generation,
       fromVideoRecording: fromVideoRecording,
+      cameraMotionDx: cameraMotion.isReliable ? cameraMotion.dxNormalized : 0,
+      cameraMotionDy: cameraMotion.isReliable ? cameraMotion.dyNormalized : 0,
     );
     _processingFrame = processing;
     unawaited(processing.whenComplete(() {
@@ -445,6 +499,10 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     final pendingFaces = _faceProcessing;
     if (pendingFaces != null) await pendingFaces;
     _faceProcessing = null;
+    final pendingPose = _poseProcessing;
+    if (pendingPose != null) await pendingPose;
+    _poseProcessing = null;
+    _poseFrameGate.reset();
     _faceFrameGate.reset();
     _maskFrameGate.reset();
     _latestFaceEmbeddings = const [];
@@ -456,8 +514,10 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   Future<void> _processFaceFrame(
     CameraImage image,
     CameraController controller,
-    int generation,
-  ) async {
+    int generation, {
+    required int frameTimestampMs,
+    required bool fromVideoRecording,
+  }) async {
     try {
       final rotation = _frameRotation(image, controller);
       final faces = await _faceLandmarkDetector.detect(image, rotation: rotation);
@@ -483,6 +543,11 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       }
       if (!mounted || generation != _detectionGeneration ||
           !identical(controller, _cameraController)) {
+        return;
+      }
+      if (fromVideoRecording &&
+          (_trackingFrameStale ||
+              _frameClock.elapsedMilliseconds - frameTimestampMs >= 1500)) {
         return;
       }
 
@@ -782,6 +847,8 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     CameraController controller,
     int generation, {
     bool fromVideoRecording = false,
+    double cameraMotionDx = 0,
+    double cameraMotionDy = 0,
   }) async {
     try {
       final rotation = _frameRotation(image, controller);
@@ -823,6 +890,8 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       final tracked = _personTracker.update(
         detections,
         timestampMs: frameTimestamp,
+        cameraMotionDx: cameraMotionDx,
+        cameraMotionDy: cameraMotionDy,
       );
       // Keep tap hit-testing and detection boxes tied to the same analyzed frame.
       if (fromVideoRecording) _videoFramesProcessed++;
@@ -866,12 +935,28 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       );
 
       setState(() {
+        _trackingFrameStale = false;
         _trackedPeople = tracked;
         _detectionImageSize = imageSize;
         _detectionMessage = tracked.isEmpty
             ? 'تشخیص زنده فعال است • در آخرین فریم سوژه‌ای دیده نشد.'
             : 'تشخیص زنده فعال است • ${tracked.length} سوژه در حال ردیابی است.';
+        if (fromVideoRecording) {
+          _lastVideoFrameProcessedAtMs = frameTimestamp;
+          _frameDiagnosticsMessage =
+              'فریم دریافتی: $_videoFramesReceived • تحلیل‌شده: $_videoFramesProcessed • خطا: $_videoFrameErrors';
+        }
       });
+      if (_sportsAnalysisEnabled) {
+        _schedulePoseAnalysis(
+          image,
+          controller,
+          generation,
+          tracked,
+          frameTimestamp,
+          fromVideoRecording: fromVideoRecording,
+        );
+      }
     } catch (error) {
       if (!mounted ||
           generation != _detectionGeneration ||
@@ -882,10 +967,160 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       setState(() {
         _detectionMessage = 'پردازش فریم ناموفق بود: $error';
         if (fromVideoRecording) {
-          _videoMessage = 'Video frames received: $_videoFramesReceived • analyzed: $_videoFramesProcessed • errors: $_videoFrameErrors';
+          _frameDiagnosticsMessage =
+              'فریم دریافتی: $_videoFramesReceived • تحلیل‌شده: $_videoFramesProcessed • خطا: $_videoFrameErrors';
+          _videoMessage = _frameDiagnosticsMessage;
         }
       });
     }
+  }
+
+  void _schedulePoseAnalysis(
+    CameraImage image,
+    CameraController controller,
+    int generation,
+    List<TrackedPerson> tracked,
+    int timestampMs, {
+    required bool fromVideoRecording,
+  }) {
+    if (!_poseFrameGate.tryStart(timestampMs)) return;
+    final processing = _analyzeSelectedPose(
+      image,
+      controller,
+      generation,
+      tracked,
+      timestampMs,
+      fromVideoRecording: fromVideoRecording,
+    );
+    _poseProcessing = processing;
+    unawaited(processing.whenComplete(() {
+      _poseFrameGate.complete();
+      if (identical(_poseProcessing, processing)) {
+        _poseProcessing = null;
+      }
+    }));
+  }
+
+  Future<void> _analyzeSelectedPose(
+    CameraImage image,
+    CameraController controller,
+    int generation,
+    List<TrackedPerson> tracked,
+    int timestampMs, {
+    required bool fromVideoRecording,
+  }) async {
+    final selectedId = _multiTargetSelection.activeTrackId;
+    TrackedPerson? selected;
+    for (final track in tracked) {
+      if (track.trackId == selectedId &&
+          track.detection.label.toLowerCase() == 'person') {
+        selected = track;
+        break;
+      }
+    }
+    if (selected == null) {
+      if (mounted) {
+        setState(() {
+          _poseLandmarks = const {};
+          _sportsMessage = 'برای تحلیل ورزشی، ابتدا یک شخص را انتخاب کنید.';
+        });
+      }
+      return;
+    }
+    final selectedTrackId = selected.trackId;
+
+    try {
+      final observation = await _poseDetectionEngine.detect(
+        image,
+        rotationDegrees: _poseRotationDegrees(controller),
+      );
+      if (!mounted ||
+          generation != _detectionGeneration ||
+          !identical(controller, _cameraController)) {
+        return;
+      }
+
+      TrackedPerson? currentSelected;
+      for (final track in _trackedPeople) {
+        if (track.trackId == selectedTrackId &&
+            track.detection.label.toLowerCase() == 'person') {
+          currentSelected = track;
+          break;
+        }
+      }
+      final frameIsFresh = _sportsAnalysisEnabled &&
+          (!fromVideoRecording ||
+              (!_trackingFrameStale &&
+                  _frameClock.elapsedMilliseconds - timestampMs < 1500));
+      if (!shouldApplyPoseResult(
+        analyzedTrackId: selectedTrackId,
+        activeTrackId: _multiTargetSelection.activeTrackId,
+        currentTrackId: currentSelected?.trackId,
+        frameIsFresh: frameIsFresh,
+      )) {
+        setState(() {
+          _poseLandmarks = const {};
+          _sportsMessage =
+              'نتیجهٔ تحلیل قدیمی یا متعلق به سوژهٔ قبلی بود و نادیده گرفته شد.';
+        });
+        return;
+      }
+      if (currentSelected == null ||
+          observation == null ||
+          _intersectionOverUnion(observation.bounds, currentSelected.detection.box) < 0.12) {
+        setState(() {
+          _poseLandmarks = const {};
+          _sportsMessage =
+              'بدن سوژهٔ انتخاب‌شده به‌طور مطمئن تطبیق نشد؛ تکرار جدید شمرده نشد.';
+        });
+        return;
+      }
+
+      final result = _exerciseAnalyzer.analyze(
+        trackId: currentSelected.trackId,
+        timestampMs: timestampMs,
+        landmarks: observation.landmarks,
+        imageAspectRatio: image.width / image.height,
+      );
+      setState(() {
+        _poseLandmarks = observation.landmarks;
+        _sportsMessage = result.isValid
+            ? '${_exerciseProfile.name} • ${result.repCount} تکرار • زاویه ${result.jointAngleDegrees!.round()}°'
+            : 'نقاط مفصلی کافی یا قابل‌اعتماد نیستند؛ شمارش متوقف شد.';
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _poseLandmarks = const {};
+        _sportsMessage = 'تحلیل وضعیت بدن ناموفق بود: $error';
+      });
+    }
+  }
+
+  int _poseRotationDegrees(CameraController controller) {
+    final compensation = switch (controller.value.deviceOrientation) {
+      DeviceOrientation.portraitUp => 0,
+      DeviceOrientation.landscapeLeft => 90,
+      DeviceOrientation.portraitDown => 180,
+      DeviceOrientation.landscapeRight => 270,
+    };
+    final sensor = controller.description.sensorOrientation;
+    final isFront =
+        controller.description.lensDirection == CameraLensDirection.front;
+    return isFront
+        ? (sensor + compensation) % 360
+        : (sensor - compensation + 360) % 360;
+  }
+
+  double _intersectionOverUnion(NormalizedRect a, NormalizedRect b) {
+    final left = a.left > b.left ? a.left : b.left;
+    final top = a.top > b.top ? a.top : b.top;
+    final right = a.right < b.right ? a.right : b.right;
+    final bottom = a.bottom < b.bottom ? a.bottom : b.bottom;
+    if (right <= left || bottom <= top) return 0;
+    final intersection = (right - left) * (bottom - top);
+    final union = a.width * a.height + b.width * b.height - intersection;
+    return union <= 0 ? 0 : intersection / union;
   }
 
   CameraFrameRotation? _frameRotation(
@@ -1043,7 +1278,10 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       _videoFramesReceived = 0;
       _videoFramesProcessed = 0;
       _videoFrameErrors = 0;
+      _frameDiagnosticsMessage = 'در انتظار نخستین فریم ضبط…';
+      _trackingFrameStale = false;
       _motionAnalyzer.reset();
+      _cameraMotionEstimator.reset();
       _motionFrameGate.reset();
       _lastMotionUiUpdateMs = -1;
       final generation = ++_detectionGeneration;
@@ -1119,6 +1357,8 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       setState(() {
         _isVideoRecording = true;
         _isRecording = audioStarted;
+        _trackingFrameStale = false;
+        _lastVideoFrameProcessedAtMs = _frameClock.elapsedMilliseconds;
         _activeRecordingSession = session;
         _lastRecordingPath = audioStarted ? session?.audioPath : null;
         _videoMessage = microphoneWarning ??
@@ -1128,7 +1368,10 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                     ? 'ویدئو بدون صدای میکروفون در حال ضبط است.'
                     : 'ضبط ویدئو فعال است؛ ضبط صدا در تنظیمات غیرفعال شده است.');
       });
+      _startRecordingFrameWatchdog();
     } catch (error) {
+      _recordingFrameWatchdog?.cancel();
+      _recordingFrameWatchdog = null;
       String? recoveredAudioPath;
       DateTime? recoveredAudioStoppedAt;
       if (audioStarted) {
@@ -1176,6 +1419,37 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     }
   }
 
+  void _startRecordingFrameWatchdog() {
+    _recordingFrameWatchdog?.cancel();
+    _recordingFrameWatchdog = Timer.periodic(
+      const Duration(milliseconds: 500),
+      (_) {
+        if (!mounted || !_isVideoRecording || _trackingFrameStale) return;
+        if (!isRecordingAnalysisStale(
+          nowMs: _frameClock.elapsedMilliseconds,
+          lastProcessedAtMs: _lastVideoFrameProcessedAtMs,
+        )) {
+          return;
+        }
+        setState(() {
+          _trackingFrameStale = true;
+          _poseLandmarks = const {};
+          _faceLandmarks = const [];
+          _maskObservations = const [];
+          _latestFaceEmbeddings = const [];
+          _faceIdentityMessage =
+              'به‌دلیل توقف جریان فریم، نمایش اطلاعات چهره موقتاً متوقف شد.';
+          _sportsMessage =
+              'تحلیل ورزشی متوقف شد؛ تحلیل موفق فریم بیش از ۱٫۵ ثانیه به‌روز نشده است.';
+          _frameDiagnosticsMessage =
+              'تحلیل فریم متوقف شد • دریافتی: $_videoFramesReceived • تحلیل‌شده: $_videoFramesProcessed';
+          _detectionMessage =
+              'تحلیل فریم حین ضبط بیش از ۱٫۵ ثانیه به‌روز نشده؛ کادرهای قدیمی پنهان شدند.';
+        });
+      },
+    );
+  }
+
   Future<void> _stopVideoRecording({bool resumeDetection = true}) =>
       _cameraOperations.run(() => _stopVideoRecordingNow(resumeDetection: resumeDetection));
 
@@ -1183,6 +1457,8 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     final controller = _cameraController;
     if (_isVideoBusy || !_isVideoRecording || controller == null) return;
     setState(() => _isVideoBusy = true);
+    _recordingFrameWatchdog?.cancel();
+    _recordingFrameWatchdog = null;
     String? audioPath;
     String? audioWarning;
     DateTime? audioStoppedAt;
@@ -1440,6 +1716,51 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
               ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
+                title: const Text('تحلیل حرکت ورزشی'),
+                subtitle: const Text('پس از انتخاب یک شخص، زاویه مفصل و تکرار اسکوات، شنا یا جلو بازو را تحلیل می‌کند.'),
+                value: _sportsAnalysisEnabled,
+                onChanged: (_isVideoBusy) ? null : (enabled) {
+                  setState(() {
+                    _sportsAnalysisEnabled = enabled;
+                    _poseLandmarks = const {};
+                    _exerciseAnalyzer.reset();
+                    _sportsMessage = enabled
+                        ? 'یک شخص را انتخاب کنید؛ تحلیل وضعیت بدن آغاز می‌شود.'
+                        : 'تحلیل ورزشی غیرفعال است.';
+                  });
+                  setSheetState(() {});
+                },
+              ),
+              DropdownButtonFormField<ExerciseProfile>(
+                initialValue: _exerciseProfile,
+                decoration: const InputDecoration(labelText: 'نوع تمرین'),
+                items: const [
+                  DropdownMenuItem(
+                    value: ExerciseProfile.squat,
+                    child: Text('اسکوات'),
+                  ),
+                  DropdownMenuItem(
+                    value: ExerciseProfile.pushUp,
+                    child: Text('شنا'),
+                  ),
+                  DropdownMenuItem(
+                    value: ExerciseProfile.bicepCurl,
+                    child: Text('جلو بازو'),
+                  ),
+                ],
+                onChanged: (profile) {
+                  if (profile == null) return;
+                  setState(() {
+                    _exerciseProfile = profile;
+                    _exerciseAnalyzer = ExerciseMotionAnalyzer(profile: profile);
+                    _poseLandmarks = const {};
+                    _sportsMessage = 'تمرین ${profile.name} انتخاب شد؛ حرکت کامل را اجرا کنید.';
+                  });
+                  setSheetState(() {});
+                },
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
                 title: const Text('ضبط خودکار صدای جداگانه'),
                 subtitle: const Text('فایل صوتی M4A هم‌زمان ذخیره می‌شود؛ این گزینه از ضبط بعدی اعمال می‌شود.'),
                 value: _automaticAudioRecording,
@@ -1603,7 +1924,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       // Disposal must continue even when a platform recording cannot be recovered.
     } finally {
       try {
-        await _recorder.dispose();
+        _recordingFrameWatchdog?.cancel();
+      _recordingFrameWatchdog = null;
+      await _recorder.dispose();
       } catch (_) {
         // Recorder disposal is best-effort during widget teardown.
       }
@@ -1612,6 +1935,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       await _faceLandmarkDetector.close();
       await _faceEmbeddingEngine.dispose();
       await _faceMaskDetectionEngine.dispose();
+      await _poseDetectionEngine.close();
     }
   }
 
@@ -1828,17 +2152,22 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                           child: IgnorePointer(
                             child: CustomPaint(
                               painter: PersonOverlayPainter(
-                                people: _trackedPeople,
+                                people: _trackingFrameStale ? const [] : _trackedPeople,
                                 imageSize: _detectionImageSize!,
                                 mirror: _cameras.isNotEmpty && _cameras[_activeCameraIndex].lensDirection == CameraLensDirection.front,
-                                selectedTrackIds: _multiTargetSelection.selectedTrackIds,
-                                selectedTrackBoxes: _multiTargetSelection.boxes,
+                                selectedTrackIds: _trackingFrameStale ? const {} : _multiTargetSelection.selectedTrackIds,
+                                selectedTrackBoxes: _trackingFrameStale ? const {} : _multiTargetSelection.boxes,
                                 selectedTrackNames: {
                                    ..._recognizedTrackNames,
                                    ..._multiTargetSelection.names,
                                  },
-                                 lostTrackIds: _multiTargetSelection.lostTrackIds,
-                                 faceLandmarks: _faceLandmarks,
+                                 lostTrackIds: _trackingFrameStale ? const {} : _multiTargetSelection.lostTrackIds,
+                                 faceLandmarks: _trackingFrameStale
+                                     ? const []
+                                     : _faceLandmarks,
+                                 poseLandmarks: _trackingFrameStale
+                                     ? const {}
+                                     : _poseLandmarks,
                               ),
                               child: const SizedBox.expand(),
                             ),
@@ -1991,11 +2320,29 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                             padding: const EdgeInsets.only(top: 3, bottom: 8),
                             child: Align(
                               alignment: Alignment.centerLeft,
-                              child: Text(
-                                _motionMessage,
-                                maxLines: 1,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    _sportsMessage,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 10, color: Color(0xFFE5B982)),
+                                  ),
+                                  if (_isVideoRecording)
+                                    Text(
+                                      _frameDiagnosticsMessage,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontSize: 10, color: Colors.white70),
+                                    ),
+                                  Text(
+                                    _motionMessage,
+                                    maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(fontSize: 10, color: Colors.white54),
+                                  ),
+                                ],
                               ),
                             ),
                           ),

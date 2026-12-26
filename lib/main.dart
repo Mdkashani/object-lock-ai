@@ -1037,7 +1037,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       ...rotatedTargets,
     ].take(_maxPoseTargetsPerFrame).toList(growable: false);
     if (remainingTargets.isNotEmpty) {
-      _poseTargetCursor = (_poseTargetCursor + _maxPoseTargetsPerFrame) %
+      _poseTargetCursor = (_poseTargetCursor + 1) %
           remainingTargets.length;
     }
     if (targets.isEmpty) {

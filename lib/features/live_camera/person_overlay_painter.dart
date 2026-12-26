@@ -47,7 +47,8 @@ class PersonOverlayPainter extends CustomPainter {
             selectedTargetBox == null &&
             lostTrackIds.isEmpty &&
             faceLandmarks.isEmpty &&
-            poseLandmarks.isEmpty) ||
+            poseLandmarks.isEmpty &&
+            poseLandmarksByTrack.isEmpty) ||
         imageSize.width <= 0 ||
         imageSize.height <= 0) {
       return;

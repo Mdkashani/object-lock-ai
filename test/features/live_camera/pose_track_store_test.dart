@@ -18,7 +18,7 @@ void main() {
       store.update(trackId: 11, timestampMs: 100, landmarks: poseA);
       store.update(trackId: 22, timestampMs: 120, landmarks: poseB);
 
-      expect(store.states.keys, {11, 22});
+      expect(store.states.keys.toSet(), {11, 22});
       expect(store.states[11]!.landmarks[PoseJoint.shoulder]!.x, 0.2);
       expect(store.states[22]!.landmarks[PoseJoint.shoulder]!.x, 0.7);
     });
@@ -44,7 +44,7 @@ void main() {
       final expired = store.expireStale(nowMs: 1700);
 
       expect(expired, {11});
-      expect(store.states.keys, {22});
+      expect(store.states.keys.toSet(), {22});
     });
 
     test('clears one missing target without clearing the others', () {

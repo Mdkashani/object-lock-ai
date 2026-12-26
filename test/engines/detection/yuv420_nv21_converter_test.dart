@@ -51,4 +51,29 @@ void main() {
 
     expect(result, isNull);
   });
+  test('rejects a row stride that would otherwise read into the next row', () {
+    final result = Yuv420Nv21Converter.convert(
+      width: 4,
+      height: 2,
+      y: Yuv420PlaneData(
+        // The flat buffer is long enough, but each row only has 3 bytes.
+        bytes: Uint8List.fromList([1, 2, 3, 4, 5, 6, 7, 8]),
+        bytesPerRow: 3,
+        bytesPerPixel: 1,
+      ),
+      u: Yuv420PlaneData(
+        bytes: Uint8List.fromList([1, 2]),
+        bytesPerRow: 2,
+        bytesPerPixel: 1,
+      ),
+      v: Yuv420PlaneData(
+        bytes: Uint8List.fromList([3, 4]),
+        bytesPerRow: 2,
+        bytesPerPixel: 1,
+      ),
+    );
+
+    expect(result, isNull);
+  });
+
 }

@@ -79,14 +79,22 @@ class FaceMaskDetectionEngine {
     final vPlane = image.planes[2];
 
     (double, double, double) sampleYuv(int x, int y) {
-      final yIndex = y * yPlane.bytesPerRow +
-          x * (yPlane.bytesPerPixel ?? 1);
+      final yColumnOffset = x * (yPlane.bytesPerPixel ?? 1);
       final chromaX = x ~/ 2;
       final chromaY = y ~/ 2;
-      final uIndex = chromaY * uPlane.bytesPerRow +
-          chromaX * (uPlane.bytesPerPixel ?? 1);
-      final vIndex = chromaY * vPlane.bytesPerRow +
-          chromaX * (vPlane.bytesPerPixel ?? 1);
+      final uColumnOffset = chromaX * (uPlane.bytesPerPixel ?? 1);
+      final vColumnOffset = chromaX * (vPlane.bytesPerPixel ?? 1);
+      final yIndex = y * yPlane.bytesPerRow + yColumnOffset;
+      final uIndex = chromaY * uPlane.bytesPerRow + uColumnOffset;
+      final vIndex = chromaY * vPlane.bytesPerRow + vColumnOffset;
+      if (yColumnOffset >= yPlane.bytesPerRow ||
+          uColumnOffset >= uPlane.bytesPerRow ||
+          vColumnOffset >= vPlane.bytesPerRow ||
+          yIndex >= yPlane.bytes.length ||
+          uIndex >= uPlane.bytes.length ||
+          vIndex >= vPlane.bytes.length) {
+        throw ArgumentError('Camera YUV plane data is shorter than its declared strides.');
+      }
       final luminance = 1.164 * math.max(0, yPlane.bytes[yIndex] - 16);
       final u = (uPlane.bytes[uIndex] - 128).toDouble();
       final v = (vPlane.bytes[vIndex] - 128).toDouble();

@@ -9,7 +9,6 @@ import 'package:flutter_litert/flutter_litert.dart'
 
 import 'package:camera/camera.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart' show DeviceOrientation;
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import 'package:share_plus/share_plus.dart';
@@ -32,6 +31,9 @@ import 'features/live_camera/camera_lifecycle_policy.dart';
 import 'features/live_camera/frame_processing_gate.dart';
 import 'features/live_camera/person_overlay_painter.dart';
 import 'features/live_camera/person_selection.dart';
+import 'features/live_camera/pose_track_store.dart';
+import 'features/live_camera/pose_motion_analyzer.dart';
+import 'features/live_camera/pose_target_scheduler.dart';
 import 'features/live_camera/face_track_identity_association.dart';
 import 'features/live_camera/face_match_stability_gate.dart';
 import 'features/live_camera/recording_session_paths.dart';
@@ -98,6 +100,11 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   );
   final MotionAnalyzer _motionAnalyzer = MotionAnalyzer();
   final PoseDetectionEngine _poseDetectionEngine = PoseDetectionEngine();
+  final PoseTrackStore _poseTrackStore = PoseTrackStore();
+  final PoseMotionAnalyzer _poseMotionAnalyzer = PoseMotionAnalyzer();
+  Timer? _poseExpiryTimer;
+  final PoseTargetScheduler _poseTargetScheduler = PoseTargetScheduler();
+  static const int _maxPoseTargetsPerFrame = 3;
   ExerciseProfile _exerciseProfile = ExerciseProfile.squat;
   late ExerciseMotionAnalyzer _exerciseAnalyzer =
       ExerciseMotionAnalyzer(profile: _exerciseProfile);
@@ -122,7 +129,6 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   String _sportsMessage = 'تحلیل ورزشی غیرفعال است.';
   String _frameDiagnosticsMessage = 'هنوز ضبطی انجام نشده است.';
   bool _sportsAnalysisEnabled = false;
-  Map<PoseJoint, PoseLandmark> _poseLandmarks = const {};
   String _faceLandmarkMessage = 'در حال راه‌اندازی تشخیص نقاط چهره…';
   String _faceIdentityMessage = 'در حال راه‌اندازی تطبیق هویت چهره…';
   String _maskMessage = 'در حال راه‌اندازی تشخیص ماسک…';
@@ -166,6 +172,20 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _poseExpiryTimer = Timer.periodic(
+      const Duration(milliseconds: 250),
+      (_) {
+        final expired = _poseTrackStore.expireStale(
+          nowMs: _frameClock.elapsedMilliseconds,
+        );
+        if (expired.isNotEmpty) {
+          for (final trackId in expired) {
+            _poseMotionAnalyzer.remove(trackId);
+          }
+          if (mounted) setState(() {});
+        }
+      },
+    );
     unawaited(_initializeApp());
   }
 
@@ -186,7 +206,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     _motionFrameGate.reset();
     _poseFrameGate.reset();
     _exerciseAnalyzer.reset();
-    _poseLandmarks = const {};
+    _poseTargetScheduler.reset();
+    _poseMotionAnalyzer.reset();
+    _poseTrackStore.clear();
     _lastMotionUiUpdateMs = -1;
     _trackedPeople = const [];
     _multiTargetSelection.clear();
@@ -462,13 +484,17 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     } catch (_) {
       // Camera-motion compensation is optional; detection must continue.
     }
+    final uprightCameraMotion =
+        cameraMotion.rotatedToUpright(_frameRotation(image, controller));
     final processing = _processPersonFrame(
       image,
       controller,
       generation,
       fromVideoRecording: fromVideoRecording,
-      cameraMotionDx: cameraMotion.isReliable ? cameraMotion.dxNormalized : 0,
-      cameraMotionDy: cameraMotion.isReliable ? cameraMotion.dyNormalized : 0,
+      cameraMotionDx:
+          uprightCameraMotion.isReliable ? uprightCameraMotion.dxNormalized : 0,
+      cameraMotionDy:
+          uprightCameraMotion.isReliable ? uprightCameraMotion.dyNormalized : 0,
     );
     _processingFrame = processing;
     unawaited(processing.whenComplete(() {
@@ -646,7 +672,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
           _recognizedTrackNames.remove(previous.key);
         }
         _trackIdentityIds[entry.key] = candidate.identityId;
-        _recognizedTrackNames[entry.key] = candidate.displayName;
+        _recognizedTrackNames[entry.key] = 'احتمالاً ${candidate.displayName}';
       }
 
       final pointCount = faces.fold<int>(
@@ -898,6 +924,10 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
 
       // Every selected detector subject follows its own track ID independently.
       _multiTargetSelection.updateFromTracks(tracked);
+      final selectedPoseIds = _multiTargetSelection.selectedTrackIds;
+      _poseTrackStore.retainOnly(selectedPoseIds);
+      _poseMotionAnalyzer.retainOnly(selectedPoseIds);
+      _poseTrackStore.expireStale(nowMs: frameTimestamp);
       for (final current in tracked) {
         final identityKey = current.identityKey;
         if (identityKey == null ||
@@ -924,6 +954,10 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         ..._personTracker.activeTrackIds,
         ..._multiTargetSelection.lostTrackIds,
       };
+      _faceMatchStabilityGate.retainOnly(retainedTrackIds);
+      _exerciseAnalyzer.retainOnly(
+        _multiTargetSelection.selectedTrackIds.intersection(retainedTrackIds),
+      );
       _recognizedTrackNames.removeWhere(
         (trackId, _) => !retainedTrackIds.contains(trackId),
       );
@@ -947,16 +981,13 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
               'فریم دریافتی: $_videoFramesReceived • تحلیل‌شده: $_videoFramesProcessed • خطا: $_videoFrameErrors';
         }
       });
-      if (_sportsAnalysisEnabled) {
-        _schedulePoseAnalysis(
-          image,
-          controller,
-          generation,
-          tracked,
-          frameTimestamp,
-          fromVideoRecording: fromVideoRecording,
-        );
-      }
+      _schedulePoseAnalysis(
+        image,
+        controller,
+        generation,
+        tracked,
+        frameTimestamp,
+      );
     } catch (error) {
       if (!mounted ||
           generation != _detectionGeneration ||
@@ -980,9 +1011,8 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     CameraController controller,
     int generation,
     List<TrackedPerson> tracked,
-    int timestampMs, {
-    required bool fromVideoRecording,
-  }) {
+    int timestampMs,
+  ) {
     if (!_poseFrameGate.tryStart(timestampMs)) return;
     final processing = _analyzeSelectedPose(
       image,
@@ -990,7 +1020,6 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       generation,
       tracked,
       timestampMs,
-      fromVideoRecording: fromVideoRecording,
     );
     _poseProcessing = processing;
     unawaited(processing.whenComplete(() {
@@ -1006,111 +1035,145 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     CameraController controller,
     int generation,
     List<TrackedPerson> tracked,
-    int timestampMs, {
-    required bool fromVideoRecording,
-  }) async {
-    final selectedId = _multiTargetSelection.activeTrackId;
-    TrackedPerson? selected;
-    for (final track in tracked) {
-      if (track.trackId == selectedId &&
-          track.detection.label.toLowerCase() == 'person') {
-        selected = track;
-        break;
-      }
-    }
-    if (selected == null) {
+    int timestampMs,
+  ) async {
+    final selectedIds = _multiTargetSelection.selectedTrackIds;
+    final targets = _poseTargetScheduler.select(
+      tracked: tracked,
+      selectedTrackIds: selectedIds,
+      activeTrackId: _multiTargetSelection.activeTrackId,
+      maxTargets: _maxPoseTargetsPerFrame,
+    );
+    if (targets.isEmpty) {
+      // Keep selected LOST tracks' last pose only until PoseTrackStore's
+      // independent 1.5s expiry. A single missed detector frame must not
+      // erase every selected person's pose state at once.
       if (mounted) {
         setState(() {
-          _poseLandmarks = const {};
-          _sportsMessage = 'برای تحلیل ورزشی، ابتدا یک شخص را انتخاب کنید.';
+          _sportsMessage = selectedIds.isEmpty
+              ? 'یک یا چند شخص را برای تحلیل حرکات انتخاب کنید.'
+              : 'در انتظار بازگشت اشخاص انتخاب‌شده؛ اسکلت‌های منقضی‌شده حذف می‌شوند.';
         });
       }
       return;
     }
-    final selectedTrackId = selected.trackId;
 
-    try {
-      final observation = await _poseDetectionEngine.detect(
-        image,
-        rotationDegrees: _poseRotationDegrees(controller),
-      );
+    final rotation = _poseRotationDegrees(image, controller);
+    final activeId = _multiTargetSelection.activeTrackId;
+    var analyzed = 0;
+    var failed = 0;
+    for (final target in targets) {
       if (!mounted ||
           generation != _detectionGeneration ||
           !identical(controller, _cameraController)) {
         return;
       }
-
-      TrackedPerson? currentSelected;
-      for (final track in _trackedPeople) {
-        if (track.trackId == selectedTrackId &&
-            track.detection.label.toLowerCase() == 'person') {
-          currentSelected = track;
-          break;
+      final targetId = target.trackId;
+      try {
+        // Each person gets a separate ROI inference. The returned coordinates
+        // are already mapped to the original frame and remain bound to targetId.
+        final observation = await _poseDetectionEngine.detectForRegion(
+          image,
+          rotationDegrees: rotation,
+          region: target.detection.box,
+        );
+        if (!mounted ||
+            generation != _detectionGeneration ||
+            !identical(controller, _cameraController)) {
+          return;
         }
-      }
-      final frameIsFresh = _sportsAnalysisEnabled &&
-          (!fromVideoRecording ||
-              (!_trackingFrameStale &&
-                  _frameClock.elapsedMilliseconds - timestampMs < 1500));
-      if (!shouldApplyPoseResult(
-        analyzedTrackId: selectedTrackId,
-        activeTrackId: _multiTargetSelection.activeTrackId,
-        currentTrackId: currentSelected?.trackId,
-        frameIsFresh: frameIsFresh,
-      )) {
-        setState(() {
-          _poseLandmarks = const {};
-          _sportsMessage =
-              'نتیجهٔ تحلیل قدیمی یا متعلق به سوژهٔ قبلی بود و نادیده گرفته شد.';
-        });
-        return;
-      }
-      if (currentSelected == null ||
-          observation == null ||
-          _intersectionOverUnion(observation.bounds, currentSelected.detection.box) < 0.12) {
-        setState(() {
-          _poseLandmarks = const {};
-          _sportsMessage =
-              'بدن سوژهٔ انتخاب‌شده به‌طور مطمئن تطبیق نشد؛ تکرار جدید شمرده نشد.';
-        });
-        return;
-      }
+        final stillSelected =
+            _multiTargetSelection.selectedTrackIds.contains(targetId);
+        final current = _trackedPeople.where((p) => p.trackId == targetId);
+        final currentTarget = current.isEmpty ? null : current.first;
+        final frameIsFresh = !_trackingFrameStale &&
+            isPoseFrameFresh(
+              nowMs: _frameClock.elapsedMilliseconds,
+              frameTimestampMs: timestampMs,
+            );
+        if (!stillSelected ||
+            currentTarget == null ||
+            !frameIsFresh ||
+            observation == null ||
+            _intersectionOverUnion(
+                  observation.bounds,
+                  currentTarget.detection.box,
+                ) <
+                0.12) {
+          _poseTrackStore.remove(targetId);
+          _poseMotionAnalyzer.remove(targetId);
+          failed++;
+          continue;
+        }
 
-      final result = _exerciseAnalyzer.analyze(
-        trackId: currentSelected.trackId,
-        timestampMs: timestampMs,
-        landmarks: observation.landmarks,
-        imageAspectRatio: image.width / image.height,
-      );
-      setState(() {
-        _poseLandmarks = observation.landmarks;
-        _sportsMessage = result.isValid
-            ? '${_exerciseProfile.name} • ${result.repCount} تکرار • زاویه ${result.jointAngleDegrees!.round()}°'
-            : 'نقاط مفصلی کافی یا قابل‌اعتماد نیستند؛ شمارش متوقف شد.';
-      });
-    } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _poseLandmarks = const {};
-        _sportsMessage = 'تحلیل وضعیت بدن ناموفق بود: $error';
-      });
+        if (observation.landmarks.isEmpty) {
+          _poseTrackStore.remove(targetId);
+          _poseMotionAnalyzer.remove(targetId);
+          failed++;
+          continue;
+        }
+        final uprightAspectRatio = rotation == 90 || rotation == 270
+            ? image.height / image.width
+            : image.width / image.height;
+        final motionMetrics = _poseMotionAnalyzer.analyze(
+          trackId: targetId,
+          timestampMs: timestampMs,
+          landmarks: observation.landmarks,
+          imageAspectRatio: uprightAspectRatio,
+        );
+        _poseTrackStore.update(
+          trackId: targetId,
+          timestampMs: timestampMs,
+          landmarks: observation.landmarks,
+          motion: motionMetrics,
+        );
+        analyzed++;
+        if (_sportsAnalysisEnabled && targetId == activeId) {
+          final result = _exerciseAnalyzer.analyze(
+            trackId: targetId,
+            timestampMs: timestampMs,
+            landmarks: observation.landmarks,
+            imageAspectRatio: uprightAspectRatio,
+          );
+          if (result.isValid) {
+            _sportsMessage =
+                '${_exerciseProfile.name} • ${result.repCount} تکرار • زاویه ${result.jointAngleDegrees!.round()}°';
+          }
+        }
+      } catch (_) {
+        // A failed inference invalidates only this person's overlay.
+        _poseTrackStore.remove(targetId);
+        _poseMotionAnalyzer.remove(targetId);
+        failed++;
+      }
     }
+
+    if (!mounted) return;
+    setState(() {
+      if (!_sportsAnalysisEnabled) {
+        _sportsMessage =
+            'تحلیل حرکات مستقل فعال • ${_poseTrackStore.states.length} سوژه • موفق: $analyzed • ناموفق: $failed';
+      } else if (analyzed == 0) {
+        _sportsMessage =
+            'برای سوژه‌های انتخاب‌شده نقاط مفصلی قابل‌اعتماد دریافت نشد.';
+      }
+    });
   }
 
-  int _poseRotationDegrees(CameraController controller) {
-    final compensation = switch (controller.value.deviceOrientation) {
-      DeviceOrientation.portraitUp => 0,
-      DeviceOrientation.landscapeLeft => 90,
-      DeviceOrientation.portraitDown => 180,
-      DeviceOrientation.landscapeRight => 270,
+  int _poseRotationDegrees(
+    CameraImage frame,
+    CameraController controller,
+  ) {
+    return switch (_frameRotation(frame, controller)) {
+      CameraFrameRotation.cw90 => 90,
+      CameraFrameRotation.cw180 => 180,
+      CameraFrameRotation.cw270 => 270,
+      null => 0,
     };
-    final sensor = controller.description.sensorOrientation;
-    final isFront =
-        controller.description.lensDirection == CameraLensDirection.front;
-    return isFront
-        ? (sensor + compensation) % 360
-        : (sensor - compensation + 360) % 360;
   }
+
+  String _formatPoseAngle(double? angle) =>
+      angle == null ? '—' : '${angle.round()}°';
 
   double _intersectionOverUnion(NormalizedRect a, NormalizedRect b) {
     final left = a.left > b.left ? a.left : b.left;
@@ -1220,6 +1283,13 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     if (selected == null) {
       setState(() => _detectionMessage =
           'روی کادر یک شخص یا شیء تشخیص‌داده‌شده بزنید؛ لمس فضای خالی قفل ایجاد نمی‌کند.');
+      return;
+    }
+    final isAlreadySelected =
+        _multiTargetSelection.selectedTrackIds.contains(selected.trackId);
+    if (!isAlreadySelected && !_multiTargetSelection.canAddMore) {
+      setState(() => _detectionMessage =
+          'برای حفظ نرخ تحلیل، حداکثر ${MultiTargetSelection.maximumSelectedTracks} سوژه را هم‌زمان انتخاب کنید.');
       return;
     }
     final isNowSelected = _multiTargetSelection.toggle(selected);
@@ -1433,7 +1503,6 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         }
         setState(() {
           _trackingFrameStale = true;
-          _poseLandmarks = const {};
           _faceLandmarks = const [];
           _maskObservations = const [];
           _latestFaceEmbeddings = const [];
@@ -1722,7 +1791,6 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                 onChanged: (_isVideoBusy) ? null : (enabled) {
                   setState(() {
                     _sportsAnalysisEnabled = enabled;
-                    _poseLandmarks = const {};
                     _exerciseAnalyzer.reset();
                     _sportsMessage = enabled
                         ? 'یک شخص را انتخاب کنید؛ تحلیل وضعیت بدن آغاز می‌شود.'
@@ -1753,7 +1821,6 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                   setState(() {
                     _exerciseProfile = profile;
                     _exerciseAnalyzer = ExerciseMotionAnalyzer(profile: profile);
-                    _poseLandmarks = const {};
                     _sportsMessage = 'تمرین ${profile.name} انتخاب شد؛ حرکت کامل را اجرا کنید.';
                   });
                   setSheetState(() {});
@@ -1943,6 +2010,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _focusIndicatorTimer?.cancel();
+    _poseExpiryTimer?.cancel();
     ++_cameraGeneration;
     final controller = _cameraController;
     _cameraController = null;
@@ -2165,9 +2233,13 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                                  faceLandmarks: _trackingFrameStale
                                      ? const []
                                      : _faceLandmarks,
-                                 poseLandmarks: _trackingFrameStale
+                                 poseLandmarks: const {},
+                                 poseLandmarksByTrack: _trackingFrameStale
                                      ? const {}
-                                     : _poseLandmarks,
+                                     : {
+                                         for (final entry in _poseTrackStore.states.entries)
+                                           entry.key: entry.value.landmarks,
+                                       },
                               ),
                               child: const SizedBox.expand(),
                             ),
@@ -2329,6 +2401,17 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(fontSize: 10, color: Color(0xFFE5B982)),
                                   ),
+                                  ..._poseTrackStore.states.entries.take(MultiTargetSelection.maximumSelectedTracks).map((entry) {
+                                    final metrics = entry.value.motion;
+                                    if (metrics == null) return const SizedBox.shrink();
+                                    final velocity = metrics.maximumAngularVelocityDegreesPerSecond;
+                                    return Text(
+                                      'شخص ${entry.key} • زانو ${_formatPoseAngle(metrics.leftKneeAngleDegrees)}/${_formatPoseAngle(metrics.rightKneeAngleDegrees)} • آرنج ${_formatPoseAngle(metrics.leftElbowAngleDegrees)}/${_formatPoseAngle(metrics.rightElbowAngleDegrees)} • ${metrics.isMoving ? 'تغییر مفصل' : 'پایدار'} ${velocity?.round() ?? '—'}°/ث',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontSize: 9, color: Colors.white70),
+                                    );
+                                  }),
                                   if (_isVideoRecording)
                                     Text(
                                       _frameDiagnosticsMessage,

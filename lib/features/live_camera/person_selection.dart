@@ -222,6 +222,8 @@ class SelectedTargetLock {
 /// subject keeps its last known box and a LOST marker until the same ID returns
 /// or the user explicitly removes it.
 class MultiTargetSelection {
+  static const int maximumSelectedTracks = 6;
+
   final Map<int, NormalizedRect> _boxes = {};
   final Set<int> _lostTrackIds = {};
   final Map<int, String> _names = {};
@@ -233,6 +235,7 @@ class MultiTargetSelection {
   Map<int, String> get names => Map.unmodifiable(_names);
   int? get activeTrackId => _activeTrackId;
   int get count => _boxes.length;
+  bool get canAddMore => _boxes.length < maximumSelectedTracks;
 
   String? nameFor(int trackId) => _names[trackId];
 
@@ -244,6 +247,7 @@ class MultiTargetSelection {
       remove(id);
       return false;
     }
+    if (!canAddMore) return false;
     _boxes[id] = person.detection.box;
     _lostTrackIds.remove(id);
     _activeTrackId = id;

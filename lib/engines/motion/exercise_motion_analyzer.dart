@@ -2,12 +2,46 @@ import 'dart:math' as math;
 
 /// Minimal pose landmark contract independent of a particular pose backend.
 enum PoseJoint {
+  // Side-neutral aliases are retained for exercise-profile compatibility.
   shoulder,
   elbow,
   wrist,
   hip,
   knee,
   ankle,
+  leftShoulder,
+  leftElbow,
+  leftWrist,
+  leftHip,
+  leftKnee,
+  leftAnkle,
+  rightShoulder,
+  rightElbow,
+  rightWrist,
+  rightHip,
+  rightKnee,
+  rightAnkle,
+  nose,
+  leftEyeInner,
+  leftEye,
+  leftEyeOuter,
+  rightEyeInner,
+  rightEye,
+  rightEyeOuter,
+  leftEar,
+  rightEar,
+  leftMouth,
+  rightMouth,
+  leftPinky,
+  rightPinky,
+  leftIndex,
+  rightIndex,
+  leftThumb,
+  rightThumb,
+  leftHeel,
+  rightHeel,
+  leftFootIndex,
+  rightFootIndex,
 }
 
 class PoseLandmark {
@@ -257,6 +291,10 @@ class ExerciseMotionAnalyzer {
   }
 
   void resetTrack(int trackId) => _states.remove(trackId);
+
+  void retainOnly(Set<int> trackIds) {
+    _states.removeWhere((trackId, _) => !trackIds.contains(trackId));
+  }
 
   void reset() => _states.clear();
 }

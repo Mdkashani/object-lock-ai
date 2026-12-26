@@ -33,6 +33,24 @@ void main() {
       expect(gate.observe(trackId: 2, identityId: 'face-a', timestampMs: 6000), isFalse);
     });
 
+
+    test('prunes evidence for expired track IDs while retaining selected tracks', () {
+      final gate = FaceMatchStabilityGate(minimumConsecutiveFrames: 2);
+      gate.observe(trackId: 1, identityId: 'face-a', timestampMs: 1000);
+      gate.observe(trackId: 2, identityId: 'face-b', timestampMs: 1000);
+
+      gate.retainOnly({2});
+
+      expect(
+        gate.observe(trackId: 1, identityId: 'face-a', timestampMs: 2000),
+        isFalse,
+      );
+      expect(
+        gate.observe(trackId: 2, identityId: 'face-b', timestampMs: 2000),
+        isTrue,
+      );
+    });
+
     test('clears evidence when a track is no longer visible', () {
       final gate = FaceMatchStabilityGate(minimumConsecutiveFrames: 2);
       gate.observe(trackId: 1, identityId: 'face-a', timestampMs: 1000);

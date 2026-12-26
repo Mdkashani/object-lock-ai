@@ -7,6 +7,7 @@ Android-first, offline-first Flutter application for on-device camera analysis, 
 - Live Android camera preview, back-camera preference, camera switching, lifecycle handling, and YUV420 frame processing.
 - On-device EfficientDet-Lite0 detection across COCO object categories, with normalized detections and a project-owned adapter.
 - Multi-object tracking with confidence-aware association, temporary per-session track IDs, independent multi-subject selection, LOST state, and manual-region tracking fallback.
+- Independent per-selected-person pose analysis in LIVE and RECORD, using upright NV21 ROI crops, bilateral major-joint overlays, fair bounded scheduling, and per-track stale expiry; Coach is optional.
 - Face landmark detection for geometric overlays.
 - Live face embedding extraction through an isolated adapter, using the same rotation-corrected frame for detection and embedding.
 - Consent-gated enrollment of 256-dimensional face templates in encrypted app-private storage; local identity listing, rename, delete, and clear-all.
@@ -72,4 +73,4 @@ Camera Recording
   -> Video-only, Audio-only, or Native Muxed MP4 Export
 ```
 
-See `docs/THIRD_PARTY_INTEGRATION.md` and `docs/FOUR_REPOSITORY_AUDIT.md` for source review, licensing decisions, model provenance boundaries, and integration notes.
+See `docs/PER_TARGET_LIVE_POSE_ANALYSIS.md` for the current pose pipeline and `docs/FULL_REPOSITORY_AUDIT_2026-12-26.md` for the full source audit, findings, and remaining release blockers. See `docs/THIRD_PARTY_INTEGRATION.md` and `docs/FOUR_REPOSITORY_AUDIT.md` for source review, licensing decisions, model provenance boundaries, and integration notes.

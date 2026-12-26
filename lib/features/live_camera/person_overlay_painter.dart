@@ -23,6 +23,7 @@ class PersonOverlayPainter extends CustomPainter {
     this.selectedTargetName,
     this.faceLandmarks = const [],
     this.poseLandmarks = const {},
+    this.poseLandmarksByTrack = const {},
   });
 
   final List<TrackedPerson> people;
@@ -38,6 +39,7 @@ class PersonOverlayPainter extends CustomPainter {
   final String? selectedTargetName;
   final List<FaceLandmarkObservation> faceLandmarks;
   final Map<PoseJoint, PoseLandmark> poseLandmarks;
+  final Map<int, Map<PoseJoint, PoseLandmark>> poseLandmarksByTrack;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -45,7 +47,8 @@ class PersonOverlayPainter extends CustomPainter {
             selectedTargetBox == null &&
             lostTrackIds.isEmpty &&
             faceLandmarks.isEmpty &&
-            poseLandmarks.isEmpty) ||
+            poseLandmarks.isEmpty &&
+            poseLandmarksByTrack.isEmpty) ||
         imageSize.width <= 0 ||
         imageSize.height <= 0) {
       return;
@@ -241,9 +244,74 @@ class PersonOverlayPainter extends CustomPainter {
         canvas.drawLine(nose, mouth, landmarkLinePaint);
       }
     }
-    if (poseLandmarks.isNotEmpty) {
+    final poseSets = poseLandmarksByTrack.isNotEmpty
+        ? poseLandmarksByTrack.values
+        : poseLandmarks.isNotEmpty
+            ? <Map<PoseJoint, PoseLandmark>>[poseLandmarks]
+            : const <Map<PoseJoint, PoseLandmark>>[];
+    const bilateralConnections = [
+      // Face outline and central features.
+      (PoseJoint.nose, PoseJoint.leftEyeInner),
+      (PoseJoint.leftEyeInner, PoseJoint.leftEye),
+      (PoseJoint.leftEye, PoseJoint.leftEyeOuter),
+      (PoseJoint.leftEyeOuter, PoseJoint.leftEar),
+      (PoseJoint.nose, PoseJoint.rightEyeInner),
+      (PoseJoint.rightEyeInner, PoseJoint.rightEye),
+      (PoseJoint.rightEye, PoseJoint.rightEyeOuter),
+      (PoseJoint.rightEyeOuter, PoseJoint.rightEar),
+      (PoseJoint.nose, PoseJoint.leftMouth),
+      (PoseJoint.nose, PoseJoint.rightMouth),
+      (PoseJoint.leftMouth, PoseJoint.rightMouth),
+      // Shoulder girdle, torso and arms.
+      (PoseJoint.leftShoulder, PoseJoint.rightShoulder),
+      (PoseJoint.leftShoulder, PoseJoint.leftElbow),
+      (PoseJoint.leftElbow, PoseJoint.leftWrist),
+      (PoseJoint.leftWrist, PoseJoint.leftPinky),
+      (PoseJoint.leftWrist, PoseJoint.leftIndex),
+      (PoseJoint.leftWrist, PoseJoint.leftThumb),
+      (PoseJoint.rightShoulder, PoseJoint.rightElbow),
+      (PoseJoint.rightElbow, PoseJoint.rightWrist),
+      (PoseJoint.rightWrist, PoseJoint.rightPinky),
+      (PoseJoint.rightWrist, PoseJoint.rightIndex),
+      (PoseJoint.rightWrist, PoseJoint.rightThumb),
+      (PoseJoint.leftShoulder, PoseJoint.leftHip),
+      (PoseJoint.rightShoulder, PoseJoint.rightHip),
+      (PoseJoint.leftHip, PoseJoint.rightHip),
+      // Legs, heels and foot indices.
+      (PoseJoint.leftHip, PoseJoint.leftKnee),
+      (PoseJoint.leftKnee, PoseJoint.leftAnkle),
+      (PoseJoint.leftAnkle, PoseJoint.leftHeel),
+      (PoseJoint.leftHeel, PoseJoint.leftFootIndex),
+      (PoseJoint.rightHip, PoseJoint.rightKnee),
+      (PoseJoint.rightKnee, PoseJoint.rightAnkle),
+      (PoseJoint.rightAnkle, PoseJoint.rightHeel),
+      (PoseJoint.rightHeel, PoseJoint.rightFootIndex),
+    ];
+    const legacyConnections = [
+      (PoseJoint.shoulder, PoseJoint.elbow),
+      (PoseJoint.elbow, PoseJoint.wrist),
+      (PoseJoint.shoulder, PoseJoint.hip),
+      (PoseJoint.hip, PoseJoint.knee),
+      (PoseJoint.knee, PoseJoint.ankle),
+    ];
+    const legacyAliases = {
+      PoseJoint.shoulder,
+      PoseJoint.elbow,
+      PoseJoint.wrist,
+      PoseJoint.hip,
+      PoseJoint.knee,
+      PoseJoint.ankle,
+    };
+    for (final landmarks in poseSets) {
+      final hasBilateral = landmarks.keys.any(
+        (joint) => !legacyAliases.contains(joint),
+      );
+      final connections = hasBilateral
+          ? bilateralConnections
+          : legacyConnections;
       final posePoints = <PoseJoint, Offset>{};
-      for (final entry in poseLandmarks.entries) {
+      for (final entry in landmarks.entries) {
+        if (hasBilateral && legacyAliases.contains(entry.key)) continue;
         final point = entry.value;
         final position = transform.map(
           point.x * imageSize.width,
@@ -251,13 +319,6 @@ class PersonOverlayPainter extends CustomPainter {
         );
         posePoints[entry.key] = position;
       }
-      const connections = [
-        (PoseJoint.shoulder, PoseJoint.elbow),
-        (PoseJoint.elbow, PoseJoint.wrist),
-        (PoseJoint.shoulder, PoseJoint.hip),
-        (PoseJoint.hip, PoseJoint.knee),
-        (PoseJoint.knee, PoseJoint.ankle),
-      ];
       for (final connection in connections) {
         final start = posePoints[connection.$1];
         final end = posePoints[connection.$2];
@@ -286,5 +347,6 @@ class PersonOverlayPainter extends CustomPainter {
       oldDelegate.targetTrackingLost != targetTrackingLost ||
       oldDelegate.selectedTargetName != selectedTargetName ||
       oldDelegate.faceLandmarks != faceLandmarks ||
-      !mapEquals(oldDelegate.poseLandmarks, poseLandmarks);
+      !mapEquals(oldDelegate.poseLandmarks, poseLandmarks) ||
+      !mapEquals(oldDelegate.poseLandmarksByTrack, poseLandmarksByTrack);
 }

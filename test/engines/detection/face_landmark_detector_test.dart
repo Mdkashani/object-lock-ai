@@ -41,6 +41,26 @@ void main() {
       expect(result, [1, 2, 3, 4, 5, 6, 7, 8, 20, 10, 21, 11]);
     });
 
+
+    test('rejects a row stride that would read into the next row', () {
+      expect(
+        () => convertYuv420PlanesToNv21(
+          width: 4,
+          height: 2,
+          yBytes: Uint8List.fromList([1, 2, 3, 4, 5, 6, 7, 8]),
+          yRowStride: 3,
+          yPixelStride: 1,
+          uBytes: Uint8List.fromList([10, 11]),
+          uRowStride: 2,
+          uPixelStride: 1,
+          vBytes: Uint8List.fromList([20, 21]),
+          vRowStride: 2,
+          vPixelStride: 1,
+        ),
+        throwsArgumentError,
+      );
+    });
+
     test('rejects odd image dimensions and invalid plane layouts', () {
       expect(
         () => convertYuv420PlanesToNv21(

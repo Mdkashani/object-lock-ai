@@ -220,6 +220,22 @@ void main() {
       expect(selection.count, 1);
     });
 
+
+    test('bounds simultaneous selected tracks to the pose scheduling budget', () {
+      final selection = MultiTargetSelection();
+      for (var id = 1; id <= MultiTargetSelection.maximumSelectedTracks; id++) {
+        expect(
+          selection.toggle(person(id, 0.1, 0.1, 0.3, 0.4)),
+          isTrue,
+        );
+      }
+
+      expect(selection.count, MultiTargetSelection.maximumSelectedTracks);
+      expect(selection.canAddMore, isFalse);
+      expect(selection.toggle(person(99, 0.5, 0.1, 0.7, 0.4)), isFalse);
+      expect(selection.selectedTrackIds, {1, 2, 3, 4, 5, 6});
+    });
+
     test('updates every selected subject independently', () {
       final selection = MultiTargetSelection()
         ..toggle(person(1, 0.1, 0.1, 0.3, 0.4))

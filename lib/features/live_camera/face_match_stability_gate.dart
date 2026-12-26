@@ -51,5 +51,10 @@ class FaceMatchStabilityGate {
 
   void markMissing(int trackId) => _evidence.remove(trackId);
 
+  /// Drops evidence for tracks that are no longer retained by the tracker.
+  void retainOnly(Set<int> retainedTrackIds) {
+    _evidence.removeWhere((trackId, _) => !retainedTrackIds.contains(trackId));
+  }
+
   void clear() => _evidence.clear();
 }

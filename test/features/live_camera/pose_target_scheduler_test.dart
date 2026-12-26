@@ -28,7 +28,7 @@ void main() {
         activeTrackId: 4,
       );
 
-      expect(selected.map((item) => item.trackId), [4, 1, 3]);
+      expect(selected.map((item) => item.trackId).toList(), [4, 1, 3]);
     });
 
     test('round-robins remaining selected people beyond the per-cycle cap', () {
@@ -52,9 +52,9 @@ void main() {
         activeTrackId: 1,
       );
 
-      expect(first.map((item) => item.trackId), [1, 2, 3]);
-      expect(second.map((item) => item.trackId), [1, 3, 4]);
-      expect(third.map((item) => item.trackId), [1, 4, 5]);
+      expect(first.map((item) => item.trackId).toList(), [1, 2, 3]);
+      expect(second.map((item) => item.trackId).toList(), [1, 3, 4]);
+      expect(third.map((item) => item.trackId).toList(), [1, 4, 5]);
     });
 
     test('schedules without an active focus and resets after targets disappear', () {
@@ -67,7 +67,7 @@ void main() {
         activeTrackId: null,
         maxTargets: 2,
       );
-      expect(first.map((item) => item.trackId), [1, 2]);
+      expect(first.map((item) => item.trackId).toList(), [1, 2]);
 
       expect(
         scheduler.select(
@@ -84,7 +84,7 @@ void main() {
         activeTrackId: null,
         maxTargets: 2,
       );
-      expect(afterReset.map((item) => item.trackId), [1, 2]);
+      expect(afterReset.map((item) => item.trackId).toList(), [1, 2]);
     });
 
     test('rejects a non-positive inference budget', () {

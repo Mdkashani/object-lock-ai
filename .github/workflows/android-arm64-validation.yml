@@ -6,7 +6,7 @@ on:
       - feat/per-target-live-pose-analysis
   pull_request:
     branches:
-      - main
+      - fix/recording-tracking-sports-motion
   workflow_dispatch:
 
 permissions:

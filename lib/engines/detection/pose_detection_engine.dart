@@ -1,6 +1,4 @@
 import 'dart:io';
-import 'dart:typed_data';
-
 import 'package:camera/camera.dart';
 import 'package:flutter/widgets.dart';
 import 'package:google_mlkit_commons/google_mlkit_commons.dart';
@@ -10,6 +8,7 @@ import '../../core/geometry/normalized_rect.dart';
 import '../motion/exercise_motion_analyzer.dart' as motion;
 import 'yuv420_nv21_converter.dart';
 import 'nv21_region_cropper.dart';
+import 'nv21_frame_rotator.dart';
 
 /// Android on-device pose detector for the currently most prominent person.
 ///
@@ -20,14 +19,17 @@ class PoseDetectionEngine {
   PoseDetectionEngine()
       : _detector = mlkit.PoseDetector(
           options: mlkit.PoseDetectorOptions(
-            mode: mlkit.PoseDetectionMode.stream,
+            // Each call analyzes a different selected person's ROI. Stream mode tracks
+            // the previous call's most prominent person and is unsafe here.
+            mode: mlkit.PoseDetectionMode.single,
             model: mlkit.PoseDetectionModel.base,
           ),
         );
 
   final mlkit.PoseDetector _detector;
   CameraImage? _cachedFrame;
-  Uint8List? _cachedNv21;
+  UprightNv21Frame? _cachedUprightFrame;
+  int? _cachedRotationDegrees;
   bool _closed = false;
 
   Future<PoseObservation?> detect(
@@ -42,36 +44,36 @@ class PoseDetectionEngine {
         image.planes.length < 3) {
       return null;
     }
-    final rotation = InputImageRotationValue.fromRawValue(rotationDegrees);
-    if (rotation == null) {
-      throw ArgumentError.value(rotationDegrees, 'rotationDegrees');
-    }
-    final bytes = _nv21For(image);
-    if (bytes == null) return null;
-
+    final frame = _uprightNv21For(image, rotationDegrees);
+    if (frame == null) return null;
     final input = InputImage.fromBytes(
-      bytes: bytes,
+      bytes: frame.bytes,
       metadata: InputImageMetadata(
-        size: Size(image.width.toDouble(), image.height.toDouble()),
-        rotation: rotation,
+        size: Size(frame.width.toDouble(), frame.height.toDouble()),
+        rotation: InputImageRotationValue.fromRawValue(0)!,
         format: InputImageFormat.nv21,
-        bytesPerRow: image.width,
+        bytesPerRow: frame.width,
       ),
     );
     final poses = await _detector.processImage(input);
     if (poses.isEmpty) return null;
 
-    // ML Kit Pose Detection returns the most prominent pose. Keep this
-    // limitation explicit; caller must associate its bounds with the selected
-    // detector-backed person track before presenting a coaching result.
-    final pose = poses.first;
-    final raw = pose.landmarks;
-    final points = <motion.PoseJoint, motion.PoseLandmark>{};
-    final left = _side(raw, left: true, width: image.width, height: image.height);
-    final right = _side(raw, left: false, width: image.width, height: image.height);
+    final raw = poses.first.landmarks;
+    final left = _side(
+      raw,
+      left: true,
+      width: frame.width,
+      height: frame.height,
+    );
+    final right = _side(
+      raw,
+      left: false,
+      width: frame.width,
+      height: frame.height,
+    );
     final leftScore = left.values.fold<double>(0, (sum, p) => sum + p.confidence);
     final rightScore = right.values.fold<double>(0, (sum, p) => sum + p.confidence);
-    points.addAll(leftScore >= rightScore ? left : right);
+    final points = leftScore >= rightScore ? left : right;
 
     final all = raw.values
         .where((point) => point.likelihood >= 0.2)
@@ -81,10 +83,10 @@ class PoseDetectionEngine {
     final maxX = all.map((point) => point.x).reduce((a, b) => a > b ? a : b);
     final minY = all.map((point) => point.y).reduce((a, b) => a < b ? a : b);
     final maxY = all.map((point) => point.y).reduce((a, b) => a > b ? a : b);
-    final leftEdge = (minX / image.width).clamp(0.0, 1.0).toDouble();
-    final topEdge = (minY / image.height).clamp(0.0, 1.0).toDouble();
-    final rightEdge = (maxX / image.width).clamp(0.0, 1.0).toDouble();
-    final bottomEdge = (maxY / image.height).clamp(0.0, 1.0).toDouble();
+    final leftEdge = (minX / frame.width).clamp(0.0, 1.0).toDouble();
+    final topEdge = (minY / frame.height).clamp(0.0, 1.0).toDouble();
+    final rightEdge = (maxX / frame.width).clamp(0.0, 1.0).toDouble();
+    final bottomEdge = (maxY / frame.height).clamp(0.0, 1.0).toDouble();
     if (rightEdge <= leftEdge || bottomEdge <= topEdge) return null;
 
     return PoseObservation(
@@ -115,16 +117,14 @@ class PoseDetectionEngine {
         image.planes.length < 3) {
       return null;
     }
-    final rotation = InputImageRotationValue.fromRawValue(rotationDegrees);
-    if (rotation == null) {
-      throw ArgumentError.value(rotationDegrees, 'rotationDegrees');
-    }
-    final fullBytes = _nv21For(image);
-    if (fullBytes == null) return null;
+    // Detector boxes are normalized in the upright post-rotation frame.
+    // Rotate the packed camera buffer first, then crop in that same space.
+    final frame = _uprightNv21For(image, rotationDegrees);
+    if (frame == null) return null;
     final crop = Nv21RegionCropper.crop(
-      bytes: fullBytes,
-      frameWidth: image.width,
-      frameHeight: image.height,
+      bytes: frame.bytes,
+      frameWidth: frame.width,
+      frameHeight: frame.height,
       left: region.left,
       top: region.top,
       right: region.right,
@@ -136,7 +136,7 @@ class PoseDetectionEngine {
       bytes: crop.bytes,
       metadata: InputImageMetadata(
         size: Size(crop.width.toDouble(), crop.height.toDouble()),
-        rotation: rotation,
+        rotation: InputImageRotationValue.fromRawValue(0)!,
         format: InputImageFormat.nv21,
         bytesPerRow: crop.width,
       ),
@@ -251,7 +251,7 @@ class PoseDetectionEngine {
     final result = <motion.PoseJoint, motion.PoseLandmark>{};
     void add(motion.PoseJoint joint, mlkit.PoseLandmarkType type) {
       final point = raw[type];
-      if (point == null) return;
+      if (point == null || point.likelihood < 0.2) return;
       result[joint] = motion.PoseLandmark(
         x: point.x / width,
         y: point.y / height,
@@ -268,12 +268,19 @@ class PoseDetectionEngine {
   }
 
 
-  /// Converts each camera frame at most once even when several selected
-  /// person ROIs are inferred sequentially from that same frame.
-  Uint8List? _nv21For(CameraImage image) {
-    if (identical(_cachedFrame, image)) return _cachedNv21;
-    _cachedFrame = image;
-    _cachedNv21 = Yuv420Nv21Converter.convert(
+  /// Packs and rotates each camera frame once for all selected-person ROIs.
+  UprightNv21Frame? _uprightNv21For(
+    CameraImage image,
+    int rotationDegrees,
+  ) {
+    if (!const {0, 90, 180, 270}.contains(rotationDegrees)) {
+      throw ArgumentError.value(rotationDegrees, 'rotationDegrees');
+    }
+    if (identical(_cachedFrame, image) &&
+        _cachedRotationDegrees == rotationDegrees) {
+      return _cachedUprightFrame;
+    }
+    final packed = Yuv420Nv21Converter.convert(
       width: image.width,
       height: image.height,
       y: Yuv420PlaneData(
@@ -292,14 +299,25 @@ class PoseDetectionEngine {
         bytesPerPixel: image.planes[2].bytesPerPixel ?? 1,
       ),
     );
-    return _cachedNv21;
+    _cachedFrame = image;
+    _cachedRotationDegrees = rotationDegrees;
+    _cachedUprightFrame = packed == null
+        ? null
+        : Nv21FrameRotator.rotate(
+            bytes: packed,
+            width: image.width,
+            height: image.height,
+            rotationDegrees: rotationDegrees,
+          );
+    return _cachedUprightFrame;
   }
 
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
     _cachedFrame = null;
-    _cachedNv21 = null;
+    _cachedUprightFrame = null;
+    _cachedRotationDegrees = null;
     await _detector.close();
   }
 }

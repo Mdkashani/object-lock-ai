@@ -2399,7 +2399,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                                     if (metrics == null) return const SizedBox.shrink();
                                     final velocity = metrics.maximumAngularVelocityDegreesPerSecond;
                                     return Text(
-                                      'شخص ${entry.key} • زانو ${_formatPoseAngle(metrics.leftKneeAngleDegrees)}/${_formatPoseAngle(metrics.rightKneeAngleDegrees)} • آرنج ${_formatPoseAngle(metrics.leftElbowAngleDegrees)}/${_formatPoseAngle(metrics.rightElbowAngleDegrees)} • ${metrics.isMoving ? 'درحال حرکت' : 'کم‌حرکت'} ${velocity?.round() ?? '—'}°/ث',
+                                      'شخص ${entry.key} • زانو ${_formatPoseAngle(metrics.leftKneeAngleDegrees)}/${_formatPoseAngle(metrics.rightKneeAngleDegrees)} • آرنج ${_formatPoseAngle(metrics.leftElbowAngleDegrees)}/${_formatPoseAngle(metrics.rightElbowAngleDegrees)} • ${metrics.isMoving ? 'تغییر مفصل' : 'پایدار'} ${velocity?.round() ?? '—'}°/ث',
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: const TextStyle(fontSize: 9, color: Colors.white70),

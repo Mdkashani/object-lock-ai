@@ -74,6 +74,39 @@ void main() {
       );
     });
 
+
+    test('rejects non-finite landmarks and invalid confidence values', () {
+      final store = PoseTrackStore();
+      expect(
+        () => store.update(
+          trackId: 1,
+          timestampMs: 100,
+          landmarks: {
+            PoseJoint.shoulder: PoseLandmark(
+              x: double.nan,
+              y: 0.2,
+              confidence: 0.9,
+            ),
+          },
+        ),
+        throwsArgumentError,
+      );
+      expect(
+        () => store.update(
+          trackId: 2,
+          timestampMs: 100,
+          landmarks: {
+            PoseJoint.shoulder: PoseLandmark(
+              x: 0.2,
+              y: 0.2,
+              confidence: 1.2,
+            ),
+          },
+        ),
+        throwsArgumentError,
+      );
+    });
+
     test('does not expose mutable internal state', () {
       final store = PoseTrackStore();
       store.update(trackId: 11, timestampMs: 100, landmarks: poseA);

@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import '../../engines/motion/exercise_motion_analyzer.dart';
 
 /// Per-track joint-angle and angular-velocity metrics independent of Coach.
@@ -151,7 +149,7 @@ class PoseMotionAnalyzer {
         );
       }
       if (velocities.isNotEmpty) {
-        angularVelocity = velocities.reduce(math.max);
+        angularVelocity = velocities.reduce((a, b) => a > b ? a : b);
       }
     }
 

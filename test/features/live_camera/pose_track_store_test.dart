@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:object_lock_ai/engines/motion/exercise_motion_analyzer.dart';
 import 'package:object_lock_ai/features/live_camera/pose_track_store.dart';
+import 'package:object_lock_ai/features/live_camera/pose_motion_analyzer.dart';
 
 void main() {
   const poseA = {
@@ -74,6 +75,45 @@ void main() {
       );
     });
 
+
+
+    test('stores motion metrics with the matching per-track frame', () {
+      final store = PoseTrackStore();
+      const metrics = PoseMotionMetrics(
+        trackId: 7,
+        timestampMs: 1200,
+        leftKneeAngleDegrees: 120,
+        rightKneeAngleDegrees: 130,
+        leftElbowAngleDegrees: null,
+        rightElbowAngleDegrees: null,
+        leftShoulderAngleDegrees: null,
+        rightShoulderAngleDegrees: null,
+        maximumAngularVelocityDegreesPerSecond: 35,
+        isMoving: true,
+      );
+
+      store.update(
+        trackId: 7,
+        timestampMs: 1200,
+        landmarks: {
+          PoseJoint.leftKnee: const PoseLandmark(x: 0.4, y: 0.5),
+        },
+        motion: metrics,
+      );
+
+      expect(store.states[7]?.motion, same(metrics));
+      expect(
+        () => store.update(
+          trackId: 8,
+          timestampMs: 1200,
+          landmarks: {
+            PoseJoint.leftKnee: const PoseLandmark(x: 0.4, y: 0.5),
+          },
+          motion: metrics,
+        ),
+        throwsArgumentError,
+      );
+    });
 
     test('rejects non-finite landmarks and invalid confidence values', () {
       final store = PoseTrackStore();

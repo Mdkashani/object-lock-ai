@@ -9,12 +9,12 @@ import '../motion/exercise_motion_analyzer.dart' as motion;
 import 'yuv420_nv21_converter.dart';
 import 'nv21_region_cropper.dart';
 import 'nv21_frame_rotator.dart';
+import 'nv21_frame_resizer.dart';
 
-/// Android on-device pose detector for the currently most prominent person.
+/// Android on-device pose detector for independent selected-person ROIs.
 ///
-/// The camera plugin supplies YUV420 planes. ML Kit's byte-input contract uses
-/// NV21 on Android, so this adapter performs an explicit stride-aware
-/// YUV420-to-NV21 conversion before inference.
+/// Camera YUV420 frames are packed, rotated into upright coordinates, cropped
+/// per selected person, and resized to ML Kit's recommended input dimensions.
 class PoseDetectionEngine {
   PoseDetectionEngine()
       : _detector = mlkit.PoseDetector(
@@ -132,13 +132,21 @@ class PoseDetectionEngine {
       paddingFraction: paddingFraction,
     );
     if (crop == null) return null;
-    final input = InputImage.fromBytes(
+    // ML Kit recommends at least 480x360 input. Preserve the crop aspect ratio
+    // while scaling small distant subjects up to that floor.
+    final modelFrame = Nv21FrameResizer.resize(
       bytes: crop.bytes,
+      width: crop.width,
+      height: crop.height,
+    );
+    if (modelFrame == null) return null;
+    final input = InputImage.fromBytes(
+      bytes: modelFrame.bytes,
       metadata: InputImageMetadata(
-        size: Size(crop.width.toDouble(), crop.height.toDouble()),
+        size: Size(modelFrame.width.toDouble(), modelFrame.height.toDouble()),
         rotation: InputImageRotationValue.fromRawValue(0)!,
         format: InputImageFormat.nv21,
-        bytesPerRow: crop.width,
+        bytesPerRow: modelFrame.width,
       ),
     );
     final poses = await _detector.processImage(input);
@@ -147,14 +155,14 @@ class PoseDetectionEngine {
     final local = _side(
       raw,
       left: true,
-      width: crop.width,
-      height: crop.height,
+      width: modelFrame.width,
+      height: modelFrame.height,
     );
     final rightSide = _side(
       raw,
       left: false,
-      width: crop.width,
-      height: crop.height,
+      width: modelFrame.width,
+      height: modelFrame.height,
     );
     final localScore = local.values.fold<double>(
       0,
@@ -174,7 +182,7 @@ class PoseDetectionEngine {
           confidence: entry.value.confidence,
         ),
       // Also retain both anatomical sides for the general-purpose skeleton.
-      for (final entry in _bilateral(raw, crop.width, crop.height).entries)
+      for (final entry in _bilateral(raw, modelFrame.width, modelFrame.height).entries)
         entry.key: motion.PoseLandmark(
           x: crop.fullFrameX(entry.value.x * crop.width),
           y: crop.fullFrameY(entry.value.y * crop.height),
@@ -189,10 +197,10 @@ class PoseDetectionEngine {
     final maxX = visible.map((p) => p.x).reduce((a, b) => a > b ? a : b);
     final minY = visible.map((p) => p.y).reduce((a, b) => a < b ? a : b);
     final maxY = visible.map((p) => p.y).reduce((a, b) => a > b ? a : b);
-    final left = crop.fullFrameX(minX);
-    final right = crop.fullFrameX(maxX);
-    final top = crop.fullFrameY(minY);
-    final bottom = crop.fullFrameY(maxY);
+    final left = crop.fullFrameX(minX / modelFrame.width * crop.width);
+    final right = crop.fullFrameX(maxX / modelFrame.width * crop.width);
+    final top = crop.fullFrameY(minY / modelFrame.height * crop.height);
+    final bottom = crop.fullFrameY(maxY / modelFrame.height * crop.height);
     if (right <= left || bottom <= top) return null;
     return PoseObservation(
       landmarks: mapped,

@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:flutter_litert/flutter_litert.dart' show CameraFrameRotation;
+
 /// Estimates dominant frame translation from the luma plane.
 ///
 /// This is a lightweight camera-pan estimate, not full visual SLAM. It is
@@ -203,4 +205,23 @@ class CameraMotionEstimate {
   final double meanResidual;
   final double uniquenessMargin;
   final bool isReliable;
+
+  /// Converts raw-buffer motion into the same upright coordinate space used
+  /// by detector boxes before the tracker applies camera-motion compensation.
+  CameraMotionEstimate rotatedToUpright(CameraFrameRotation? rotation) {
+    if (!isReliable) return this;
+    final (dx, dy) = switch (rotation) {
+      CameraFrameRotation.cw90 => (-dyNormalized, dxNormalized),
+      CameraFrameRotation.cw180 => (-dxNormalized, -dyNormalized),
+      CameraFrameRotation.cw270 => (dyNormalized, -dxNormalized),
+      null => (dxNormalized, dyNormalized),
+    };
+    return CameraMotionEstimate(
+      dxNormalized: dx,
+      dyNormalized: dy,
+      meanResidual: meanResidual,
+      uniquenessMargin: uniquenessMargin,
+      isReliable: true,
+    );
+  }
 }

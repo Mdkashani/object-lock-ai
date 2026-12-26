@@ -34,6 +34,21 @@ void main() {
     ]);
   });
 
+
+  test('preserves portrait ROI aspect ratio while meeting ML Kit input floor', () {
+    final source = Uint8List(100 * 300 * 3 ~/ 2);
+    final result = Nv21FrameResizer.resize(
+      bytes: source,
+      width: 100,
+      height: 300,
+    );
+
+    expect(result, isNotNull);
+    expect(result!.width, 480);
+    expect(result.height, 1440);
+    expect(result.width / result.height, closeTo(100 / 300, 0.001));
+  });
+
   test('does not copy frames that already meet the minimum dimensions', () {
     final source = Uint8List(480 * 360 * 3 ~/ 2);
     final result = Nv21FrameResizer.resize(

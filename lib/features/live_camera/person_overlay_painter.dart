@@ -23,6 +23,7 @@ class PersonOverlayPainter extends CustomPainter {
     this.selectedTargetName,
     this.faceLandmarks = const [],
     this.poseLandmarks = const {},
+    this.poseLandmarksByTrack = const {},
   });
 
   final List<TrackedPerson> people;
@@ -38,6 +39,7 @@ class PersonOverlayPainter extends CustomPainter {
   final String? selectedTargetName;
   final List<FaceLandmarkObservation> faceLandmarks;
   final Map<PoseJoint, PoseLandmark> poseLandmarks;
+  final Map<int, Map<PoseJoint, PoseLandmark>> poseLandmarksByTrack;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -241,9 +243,21 @@ class PersonOverlayPainter extends CustomPainter {
         canvas.drawLine(nose, mouth, landmarkLinePaint);
       }
     }
-    if (poseLandmarks.isNotEmpty) {
+    final poseSets = poseLandmarksByTrack.isNotEmpty
+        ? poseLandmarksByTrack.values
+        : poseLandmarks.isNotEmpty
+            ? <Map<PoseJoint, PoseLandmark>>[poseLandmarks]
+            : const <Map<PoseJoint, PoseLandmark>>[];
+    const connections = [
+      (PoseJoint.shoulder, PoseJoint.elbow),
+      (PoseJoint.elbow, PoseJoint.wrist),
+      (PoseJoint.shoulder, PoseJoint.hip),
+      (PoseJoint.hip, PoseJoint.knee),
+      (PoseJoint.knee, PoseJoint.ankle),
+    ];
+    for (final landmarks in poseSets) {
       final posePoints = <PoseJoint, Offset>{};
-      for (final entry in poseLandmarks.entries) {
+      for (final entry in landmarks.entries) {
         final point = entry.value;
         final position = transform.map(
           point.x * imageSize.width,
@@ -251,13 +265,6 @@ class PersonOverlayPainter extends CustomPainter {
         );
         posePoints[entry.key] = position;
       }
-      const connections = [
-        (PoseJoint.shoulder, PoseJoint.elbow),
-        (PoseJoint.elbow, PoseJoint.wrist),
-        (PoseJoint.shoulder, PoseJoint.hip),
-        (PoseJoint.hip, PoseJoint.knee),
-        (PoseJoint.knee, PoseJoint.ankle),
-      ];
       for (final connection in connections) {
         final start = posePoints[connection.$1];
         final end = posePoints[connection.$2];
@@ -286,5 +293,6 @@ class PersonOverlayPainter extends CustomPainter {
       oldDelegate.targetTrackingLost != targetTrackingLost ||
       oldDelegate.selectedTargetName != selectedTargetName ||
       oldDelegate.faceLandmarks != faceLandmarks ||
-      !mapEquals(oldDelegate.poseLandmarks, poseLandmarks);
+      !mapEquals(oldDelegate.poseLandmarks, poseLandmarks) ||
+      !mapEquals(oldDelegate.poseLandmarksByTrack, poseLandmarksByTrack);
 }

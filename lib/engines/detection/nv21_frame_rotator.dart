@@ -43,16 +43,22 @@ class Nv21FrameRotator {
     final sourceLumaSize = width * height;
     final outputLumaSize = outputWidth * outputHeight;
 
-    (int, int) destination(int x, int y) => switch (rotationDegrees) {
-          90 => (height - 1 - y, x),
-          180 => (width - 1 - x, height - 1 - y),
-          270 => (y, width - 1 - x),
+    (int, int) destination(
+      int x,
+      int y,
+      int sourceWidth,
+      int sourceHeight,
+    ) =>
+        switch (rotationDegrees) {
+          90 => (sourceHeight - 1 - y, x),
+          180 => (sourceWidth - 1 - x, sourceHeight - 1 - y),
+          270 => (y, sourceWidth - 1 - x),
           _ => (x, y),
         };
 
     for (var y = 0; y < height; y++) {
       for (var x = 0; x < width; x++) {
-        final (destinationX, destinationY) = destination(x, y);
+        final (destinationX, destinationY) = destination(x, y, width, height);
         output[destinationY * outputWidth + destinationX] =
             bytes[y * width + x];
       }
@@ -65,7 +71,7 @@ class Nv21FrameRotator {
     final outputChromaWidth = outputWidth ~/ 2;
     for (var y = 0; y < chromaHeight; y++) {
       for (var x = 0; x < chromaWidth; x++) {
-        final (destinationX, destinationY) = destination(x, y);
+        final (destinationX, destinationY) = destination(x, y, chromaWidth, chromaHeight);
         final sourceIndex =
             sourceLumaSize + (y * chromaWidth + x) * 2;
         final outputIndex =

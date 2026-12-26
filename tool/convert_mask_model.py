@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import hashlib
 import pathlib
+import time
+import urllib.error
 import urllib.request
 
 import numpy as np
@@ -43,10 +45,29 @@ def download_model() -> None:
         request = urllib.request.Request(
             MODEL_URL, headers={"User-Agent": "ObjectLockAI-model-builder"}
         )
-        with urllib.request.urlopen(request, timeout=60) as response:
-            data = response.read()
+        data = None
+        last_error = None
+        # GitHub raw occasionally responds with transient 429/5xx errors in CI.
+        # Retry transport/server failures only; checksum mismatches fail closed.
+        for attempt in range(5):
+            try:
+                with urllib.request.urlopen(request, timeout=90) as response:
+                    data = response.read()
+                break
+            except urllib.error.HTTPError as error:
+                last_error = error
+                if error.code not in (408, 425, 429, 500, 502, 503, 504):
+                    raise
+            except urllib.error.URLError as error:
+                last_error = error
+            if attempt < 4:
+                time.sleep(min(2 ** attempt * 3, 30))
+        if data is None:
+            raise RuntimeError(
+                f"Unable to download mask model after retries: {last_error}"
+            ) from last_error
         if git_blob_sha(data) != EXPECTED_GIT_BLOB_SHA:
-            raise RuntimeError("Upstream mask model Git blob checksum mismatch.")
+            raise RuntimeError("Upstream mask model Git blob SHA-1 mismatch.")
         PB_PATH.write_bytes(data)
     data = PB_PATH.read_bytes()
     if git_blob_sha(data) != EXPECTED_GIT_BLOB_SHA:

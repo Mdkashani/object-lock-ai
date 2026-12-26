@@ -33,6 +33,7 @@ import 'features/live_camera/frame_processing_gate.dart';
 import 'features/live_camera/person_overlay_painter.dart';
 import 'features/live_camera/person_selection.dart';
 import 'features/live_camera/pose_track_store.dart';
+import 'features/live_camera/pose_motion_analyzer.dart';
 import 'features/live_camera/pose_target_scheduler.dart';
 import 'features/live_camera/face_track_identity_association.dart';
 import 'features/live_camera/face_match_stability_gate.dart';
@@ -101,6 +102,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   final MotionAnalyzer _motionAnalyzer = MotionAnalyzer();
   final PoseDetectionEngine _poseDetectionEngine = PoseDetectionEngine();
   final PoseTrackStore _poseTrackStore = PoseTrackStore();
+  final PoseMotionAnalyzer _poseMotionAnalyzer = PoseMotionAnalyzer();
   Timer? _poseExpiryTimer;
   final PoseTargetScheduler _poseTargetScheduler = PoseTargetScheduler();
   static const int _maxPoseTargetsPerFrame = 3;
@@ -177,7 +179,12 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         final expired = _poseTrackStore.expireStale(
           nowMs: _frameClock.elapsedMilliseconds,
         );
-        if (expired.isNotEmpty && mounted) setState(() {});
+        if (expired.isNotEmpty) {
+          for (final trackId in expired) {
+            _poseMotionAnalyzer.remove(trackId);
+          }
+          if (mounted) setState(() {});
+        }
       },
     );
     unawaited(_initializeApp());
@@ -201,6 +208,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     _poseFrameGate.reset();
     _exerciseAnalyzer.reset();
     _poseTargetScheduler.reset();
+    _poseMotionAnalyzer.reset();
     _poseTrackStore.clear();
     _lastMotionUiUpdateMs = -1;
     _trackedPeople = const [];
@@ -917,7 +925,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
 
       // Every selected detector subject follows its own track ID independently.
       _multiTargetSelection.updateFromTracks(tracked);
-      _poseTrackStore.retainOnly(_multiTargetSelection.selectedTrackIds);
+      final selectedPoseIds = _multiTargetSelection.selectedTrackIds;
+      _poseTrackStore.retainOnly(selectedPoseIds);
+      _poseMotionAnalyzer.retainOnly(selectedPoseIds);
       _poseTrackStore.expireStale(nowMs: frameTimestamp);
       for (final current in tracked) {
         final identityKey = current.identityKey;
@@ -1091,14 +1101,25 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                 ) <
                 0.12) {
           _poseTrackStore.remove(targetId);
+          _poseMotionAnalyzer.remove(targetId);
           failed++;
           continue;
         }
 
+        final uprightAspectRatio = rotation == 90 || rotation == 270
+            ? image.height / image.width
+            : image.width / image.height;
+        final motionMetrics = _poseMotionAnalyzer.analyze(
+          trackId: targetId,
+          timestampMs: timestampMs,
+          landmarks: observation.landmarks,
+          imageAspectRatio: uprightAspectRatio,
+        );
         _poseTrackStore.update(
           trackId: targetId,
           timestampMs: timestampMs,
           landmarks: observation.landmarks,
+          motion: motionMetrics,
         );
         analyzed++;
         if (_sportsAnalysisEnabled && targetId == activeId) {
@@ -1106,7 +1127,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
             trackId: targetId,
             timestampMs: timestampMs,
             landmarks: observation.landmarks,
-            imageAspectRatio: image.width / image.height,
+            imageAspectRatio: uprightAspectRatio,
           );
           if (result.isValid) {
             _sportsMessage =
@@ -1116,6 +1137,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       } catch (_) {
         // A failed inference invalidates only this person's overlay.
         _poseTrackStore.remove(targetId);
+        _poseMotionAnalyzer.remove(targetId);
         failed++;
       }
     }

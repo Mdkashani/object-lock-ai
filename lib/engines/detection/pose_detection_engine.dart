@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:camera/camera.dart';
 import 'package:flutter/widgets.dart';
@@ -25,6 +26,8 @@ class PoseDetectionEngine {
         );
 
   final mlkit.PoseDetector _detector;
+  CameraImage? _cachedFrame;
+  Uint8List? _cachedNv21;
   bool _closed = false;
 
   Future<PoseObservation?> detect(
@@ -43,25 +46,7 @@ class PoseDetectionEngine {
     if (rotation == null) {
       throw ArgumentError.value(rotationDegrees, 'rotationDegrees');
     }
-    final bytes = Yuv420Nv21Converter.convert(
-      width: image.width,
-      height: image.height,
-      y: Yuv420PlaneData(
-        bytes: image.planes[0].bytes,
-        bytesPerRow: image.planes[0].bytesPerRow,
-        bytesPerPixel: image.planes[0].bytesPerPixel ?? 1,
-      ),
-      u: Yuv420PlaneData(
-        bytes: image.planes[1].bytes,
-        bytesPerRow: image.planes[1].bytesPerRow,
-        bytesPerPixel: image.planes[1].bytesPerPixel ?? 1,
-      ),
-      v: Yuv420PlaneData(
-        bytes: image.planes[2].bytes,
-        bytesPerRow: image.planes[2].bytesPerRow,
-        bytesPerPixel: image.planes[2].bytesPerPixel ?? 1,
-      ),
-    );
+    final bytes = _nv21For(image);
     if (bytes == null) return null;
 
     final input = InputImage.fromBytes(
@@ -134,25 +119,7 @@ class PoseDetectionEngine {
     if (rotation == null) {
       throw ArgumentError.value(rotationDegrees, 'rotationDegrees');
     }
-    final fullBytes = Yuv420Nv21Converter.convert(
-      width: image.width,
-      height: image.height,
-      y: Yuv420PlaneData(
-        bytes: image.planes[0].bytes,
-        bytesPerRow: image.planes[0].bytesPerRow,
-        bytesPerPixel: image.planes[0].bytesPerPixel ?? 1,
-      ),
-      u: Yuv420PlaneData(
-        bytes: image.planes[1].bytes,
-        bytesPerRow: image.planes[1].bytesPerRow,
-        bytesPerPixel: image.planes[1].bytesPerPixel ?? 1,
-      ),
-      v: Yuv420PlaneData(
-        bytes: image.planes[2].bytes,
-        bytesPerRow: image.planes[2].bytesPerRow,
-        bytesPerPixel: image.planes[2].bytesPerPixel ?? 1,
-      ),
-    );
+    final fullBytes = _nv21For(image);
     if (fullBytes == null) return null;
     final crop = Nv21RegionCropper.crop(
       bytes: fullBytes,
@@ -261,9 +228,38 @@ class PoseDetectionEngine {
   }
 
 
+  /// Converts each camera frame at most once even when several selected
+  /// person ROIs are inferred sequentially from that same frame.
+  Uint8List? _nv21For(CameraImage image) {
+    if (identical(_cachedFrame, image)) return _cachedNv21;
+    _cachedFrame = image;
+    _cachedNv21 = Yuv420Nv21Converter.convert(
+      width: image.width,
+      height: image.height,
+      y: Yuv420PlaneData(
+        bytes: image.planes[0].bytes,
+        bytesPerRow: image.planes[0].bytesPerRow,
+        bytesPerPixel: image.planes[0].bytesPerPixel ?? 1,
+      ),
+      u: Yuv420PlaneData(
+        bytes: image.planes[1].bytes,
+        bytesPerRow: image.planes[1].bytesPerRow,
+        bytesPerPixel: image.planes[1].bytesPerPixel ?? 1,
+      ),
+      v: Yuv420PlaneData(
+        bytes: image.planes[2].bytes,
+        bytesPerRow: image.planes[2].bytesPerRow,
+        bytesPerPixel: image.planes[2].bytesPerPixel ?? 1,
+      ),
+    );
+    return _cachedNv21;
+  }
+
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
+    _cachedFrame = null;
+    _cachedNv21 = null;
     await _detector.close();
   }
 }

@@ -665,7 +665,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
           _recognizedTrackNames.remove(previous.key);
         }
         _trackIdentityIds[entry.key] = candidate.identityId;
-        _recognizedTrackNames[entry.key] = candidate.displayName;
+        _recognizedTrackNames[entry.key] = 'احتمالاً ${candidate.displayName}';
       }
 
       final pointCount = faces.fold<int>(

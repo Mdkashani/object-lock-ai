@@ -477,13 +477,17 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     } catch (_) {
       // Camera-motion compensation is optional; detection must continue.
     }
+    final uprightCameraMotion =
+        cameraMotion.rotatedToUpright(_frameRotation(image, controller));
     final processing = _processPersonFrame(
       image,
       controller,
       generation,
       fromVideoRecording: fromVideoRecording,
-      cameraMotionDx: cameraMotion.isReliable ? cameraMotion.dxNormalized : 0,
-      cameraMotionDy: cameraMotion.isReliable ? cameraMotion.dyNormalized : 0,
+      cameraMotionDx:
+          uprightCameraMotion.isReliable ? uprightCameraMotion.dxNormalized : 0,
+      cameraMotionDy:
+          uprightCameraMotion.isReliable ? uprightCameraMotion.dyNormalized : 0,
     );
     _processingFrame = processing;
     unawaited(processing.whenComplete(() {

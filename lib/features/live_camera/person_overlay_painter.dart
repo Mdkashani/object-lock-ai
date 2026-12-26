@@ -250,18 +250,42 @@ class PersonOverlayPainter extends CustomPainter {
             ? <Map<PoseJoint, PoseLandmark>>[poseLandmarks]
             : const <Map<PoseJoint, PoseLandmark>>[];
     const bilateralConnections = [
+      // Face outline and central features.
+      (PoseJoint.nose, PoseJoint.leftEyeInner),
+      (PoseJoint.leftEyeInner, PoseJoint.leftEye),
+      (PoseJoint.leftEye, PoseJoint.leftEyeOuter),
+      (PoseJoint.leftEyeOuter, PoseJoint.leftEar),
+      (PoseJoint.nose, PoseJoint.rightEyeInner),
+      (PoseJoint.rightEyeInner, PoseJoint.rightEye),
+      (PoseJoint.rightEye, PoseJoint.rightEyeOuter),
+      (PoseJoint.rightEyeOuter, PoseJoint.rightEar),
+      (PoseJoint.nose, PoseJoint.leftMouth),
+      (PoseJoint.nose, PoseJoint.rightMouth),
+      (PoseJoint.leftMouth, PoseJoint.rightMouth),
+      // Shoulder girdle, torso and arms.
+      (PoseJoint.leftShoulder, PoseJoint.rightShoulder),
       (PoseJoint.leftShoulder, PoseJoint.leftElbow),
       (PoseJoint.leftElbow, PoseJoint.leftWrist),
+      (PoseJoint.leftWrist, PoseJoint.leftPinky),
+      (PoseJoint.leftWrist, PoseJoint.leftIndex),
+      (PoseJoint.leftWrist, PoseJoint.leftThumb),
       (PoseJoint.rightShoulder, PoseJoint.rightElbow),
       (PoseJoint.rightElbow, PoseJoint.rightWrist),
-      (PoseJoint.leftShoulder, PoseJoint.rightShoulder),
-      (PoseJoint.leftHip, PoseJoint.rightHip),
+      (PoseJoint.rightWrist, PoseJoint.rightPinky),
+      (PoseJoint.rightWrist, PoseJoint.rightIndex),
+      (PoseJoint.rightWrist, PoseJoint.rightThumb),
       (PoseJoint.leftShoulder, PoseJoint.leftHip),
       (PoseJoint.rightShoulder, PoseJoint.rightHip),
+      (PoseJoint.leftHip, PoseJoint.rightHip),
+      // Legs, heels and foot indices.
       (PoseJoint.leftHip, PoseJoint.leftKnee),
       (PoseJoint.leftKnee, PoseJoint.leftAnkle),
+      (PoseJoint.leftAnkle, PoseJoint.leftHeel),
+      (PoseJoint.leftHeel, PoseJoint.leftFootIndex),
       (PoseJoint.rightHip, PoseJoint.rightKnee),
       (PoseJoint.rightKnee, PoseJoint.rightAnkle),
+      (PoseJoint.rightAnkle, PoseJoint.rightHeel),
+      (PoseJoint.rightHeel, PoseJoint.rightFootIndex),
     ];
     const legacyConnections = [
       (PoseJoint.shoulder, PoseJoint.elbow),

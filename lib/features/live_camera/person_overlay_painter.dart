@@ -249,7 +249,7 @@ class PersonOverlayPainter extends CustomPainter {
         : poseLandmarks.isNotEmpty
             ? <Map<PoseJoint, PoseLandmark>>[poseLandmarks]
             : const <Map<PoseJoint, PoseLandmark>>[];
-    const connections = [
+    const bilateralConnections = [
       (PoseJoint.leftShoulder, PoseJoint.leftElbow),
       (PoseJoint.leftElbow, PoseJoint.leftWrist),
       (PoseJoint.rightShoulder, PoseJoint.rightElbow),
@@ -263,9 +263,34 @@ class PersonOverlayPainter extends CustomPainter {
       (PoseJoint.rightHip, PoseJoint.rightKnee),
       (PoseJoint.rightKnee, PoseJoint.rightAnkle),
     ];
+    const legacyConnections = [
+      (PoseJoint.shoulder, PoseJoint.elbow),
+      (PoseJoint.elbow, PoseJoint.wrist),
+      (PoseJoint.shoulder, PoseJoint.hip),
+      (PoseJoint.hip, PoseJoint.knee),
+      (PoseJoint.knee, PoseJoint.ankle),
+    ];
+    const legacyAliases = {
+      PoseJoint.shoulder,
+      PoseJoint.elbow,
+      PoseJoint.wrist,
+      PoseJoint.hip,
+      PoseJoint.knee,
+      PoseJoint.ankle,
+    };
     for (final landmarks in poseSets) {
+      final hasBilateral = landmarks.keys.any(
+        (joint) => joint == PoseJoint.leftShoulder ||
+            joint == PoseJoint.rightShoulder ||
+            joint == PoseJoint.leftHip ||
+            joint == PoseJoint.rightHip,
+      );
+      final connections = hasBilateral
+          ? bilateralConnections
+          : legacyConnections;
       final posePoints = <PoseJoint, Offset>{};
       for (final entry in landmarks.entries) {
+        if (hasBilateral && legacyAliases.contains(entry.key)) continue;
         final point = entry.value;
         final position = transform.map(
           point.x * imageSize.width,

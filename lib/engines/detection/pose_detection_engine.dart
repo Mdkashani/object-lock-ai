@@ -182,7 +182,11 @@ class PoseDetectionEngine {
           confidence: entry.value.confidence,
         ),
       // Also retain both anatomical sides for the general-purpose skeleton.
-      for (final entry in _bilateral(raw, modelFrame.width, modelFrame.height).entries)
+      for (final entry in mapBilateralLandmarks(
+        raw,
+        width: modelFrame.width,
+        height: modelFrame.height,
+      ).entries)
         entry.key: motion.PoseLandmark(
           x: crop.fullFrameX(entry.value.x * crop.width),
           y: crop.fullFrameY(entry.value.y * crop.height),
@@ -208,11 +212,11 @@ class PoseDetectionEngine {
     );
   }
 
-  Map<motion.PoseJoint, motion.PoseLandmark> _bilateral(
-    Map<mlkit.PoseLandmarkType, mlkit.PoseLandmark> raw,
-    int width,
-    int height,
-  ) {
+  static Map<motion.PoseJoint, motion.PoseLandmark> mapBilateralLandmarks(
+    Map<mlkit.PoseLandmarkType, mlkit.PoseLandmark> raw, {
+    required int width,
+    required int height,
+  }) {
     final result = <motion.PoseJoint, motion.PoseLandmark>{};
     const pairs = <(motion.PoseJoint, mlkit.PoseLandmarkType)>[
       (motion.PoseJoint.nose, mlkit.PoseLandmarkType.nose),

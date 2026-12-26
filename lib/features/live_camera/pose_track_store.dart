@@ -1,0 +1,80 @@
+import '../../engines/motion/exercise_motion_analyzer.dart';
+
+/// Immutable pose observation belonging to one detector track.
+class PoseTrackState {
+  PoseTrackState({
+    required this.trackId,
+    required this.lastUpdatedAtMs,
+    required Map<PoseJoint, PoseLandmark> landmarks,
+  }) : landmarks = Map.unmodifiable(landmarks);
+
+  final int trackId;
+  final int lastUpdatedAtMs;
+  final Map<PoseJoint, PoseLandmark> landmarks;
+}
+
+/// Holds independent pose overlays for selected person tracks.
+///
+/// This store deliberately has no concept of an active/focused track. Focus is
+/// a UI concern and must never evict another selected subject's pose.
+class PoseTrackStore {
+  PoseTrackStore({
+    this.staleAfter = const Duration(milliseconds: 1500),
+  }) {
+    if (staleAfter <= Duration.zero) {
+      throw ArgumentError.value(staleAfter, 'staleAfter', 'Must be positive.');
+    }
+  }
+
+  final Duration staleAfter;
+  final Map<int, PoseTrackState> _states = {};
+
+  Map<int, PoseTrackState> get states => Map.unmodifiable(_states);
+
+  void update({
+    required int trackId,
+    required int timestampMs,
+    required Map<PoseJoint, PoseLandmark> landmarks,
+  }) {
+    if (trackId < 0 || timestampMs < 0) {
+      throw ArgumentError('Track IDs and timestamps must be non-negative.');
+    }
+    final previous = _states[trackId];
+    if (previous != null && timestampMs < previous.lastUpdatedAtMs) {
+      throw ArgumentError('Pose timestamps must be monotonic per track.');
+    }
+    if (landmarks.isEmpty) {
+      remove(trackId);
+      return;
+    }
+    _states[trackId] = PoseTrackState(
+      trackId: trackId,
+      lastUpdatedAtMs: timestampMs,
+      landmarks: landmarks,
+    );
+  }
+
+  /// Removes stale overlays independently and returns the expired track IDs.
+  Set<int> expireStale({required int nowMs}) {
+    if (nowMs < 0) {
+      throw ArgumentError.value(nowMs, 'nowMs', 'Must be non-negative.');
+    }
+    final expired = _states.entries
+        .where((entry) =>
+            nowMs - entry.value.lastUpdatedAtMs >= staleAfter.inMilliseconds)
+        .map((entry) => entry.key)
+        .toSet();
+    for (final trackId in expired) {
+      _states.remove(trackId);
+    }
+    return Set.unmodifiable(expired);
+  }
+
+  bool remove(int trackId) => _states.remove(trackId) != null;
+
+  void retainOnly(Set<int> selectedPersonTrackIds) {
+    _states.removeWhere((trackId, _) => !selectedPersonTrackIds.contains(trackId));
+  }
+
+  void clear() => _states.clear();
+}

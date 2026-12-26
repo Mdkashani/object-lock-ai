@@ -74,10 +74,10 @@ class Nv21RegionCropper {
     var y0 = ((paddedTop * frameHeight).floor() ~/ 2) * 2;
     var x1 = (((paddedRight * frameWidth).ceil() + 1) ~/ 2) * 2;
     var y1 = (((paddedBottom * frameHeight).ceil() + 1) ~/ 2) * 2;
-    x0 = x0.clamp(0, frameWidth - 2);
-    y0 = y0.clamp(0, frameHeight - 2);
-    x1 = x1.clamp(x0 + 2, frameWidth);
-    y1 = y1.clamp(y0 + 2, frameHeight);
+    x0 = x0.clamp(0, frameWidth - 2).toInt();
+    y0 = y0.clamp(0, frameHeight - 2).toInt();
+    x1 = x1.clamp(x0 + 2, frameWidth).toInt();
+    y1 = y1.clamp(y0 + 2, frameHeight).toInt();
     final cropWidth = x1 - x0;
     final cropHeight = y1 - y0;
     if (cropWidth < 2 || cropHeight < 2) return null;

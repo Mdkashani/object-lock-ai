@@ -8,6 +8,7 @@ import 'package:google_mlkit_pose_detection/google_mlkit_pose_detection.dart' as
 import '../../core/geometry/normalized_rect.dart';
 import '../motion/exercise_motion_analyzer.dart' as motion;
 import 'yuv420_nv21_converter.dart';
+import 'nv21_region_cropper.dart';
 
 /// Android on-device pose detector for the currently most prominent person.
 ///
@@ -109,6 +110,118 @@ class PoseDetectionEngine {
         rightEdge,
         bottomEdge,
       ),
+    );
+  }
+
+  /// Runs pose inference only inside [region], then maps landmarks back to
+  /// normalized coordinates of the original camera frame. The crop is tied to
+  /// the caller's detector track; callers must never re-associate it by IoU.
+  Future<PoseObservation?> detectForRegion(
+    CameraImage image, {
+    required int rotationDegrees,
+    required NormalizedRect region,
+    double paddingFraction = 0.08,
+  }) async {
+    if (_closed) throw StateError('Pose detector is closed.');
+    if (!Platform.isAndroid) {
+      throw UnsupportedError('Live pose detection is currently Android-only.');
+    }
+    if (image.format.group != ImageFormatGroup.yuv420 ||
+        image.planes.length < 3) {
+      return null;
+    }
+    final rotation = InputImageRotationValue.fromRawValue(rotationDegrees);
+    if (rotation == null) {
+      throw ArgumentError.value(rotationDegrees, 'rotationDegrees');
+    }
+    final fullBytes = Yuv420Nv21Converter.convert(
+      width: image.width,
+      height: image.height,
+      y: Yuv420PlaneData(
+        bytes: image.planes[0].bytes,
+        bytesPerRow: image.planes[0].bytesPerRow,
+        bytesPerPixel: image.planes[0].bytesPerPixel ?? 1,
+      ),
+      u: Yuv420PlaneData(
+        bytes: image.planes[1].bytes,
+        bytesPerRow: image.planes[1].bytesPerRow,
+        bytesPerPixel: image.planes[1].bytesPerPixel ?? 1,
+      ),
+      v: Yuv420PlaneData(
+        bytes: image.planes[2].bytes,
+        bytesPerRow: image.planes[2].bytesPerRow,
+        bytesPerPixel: image.planes[2].bytesPerPixel ?? 1,
+      ),
+    );
+    if (fullBytes == null) return null;
+    final crop = Nv21RegionCropper.crop(
+      bytes: fullBytes,
+      frameWidth: image.width,
+      frameHeight: image.height,
+      left: region.left,
+      top: region.top,
+      right: region.right,
+      bottom: region.bottom,
+      paddingFraction: paddingFraction,
+    );
+    if (crop == null) return null;
+    final input = InputImage.fromBytes(
+      bytes: crop.bytes,
+      metadata: InputImageMetadata(
+        size: Size(crop.width.toDouble(), crop.height.toDouble()),
+        rotation: rotation,
+        format: InputImageFormat.nv21,
+        bytesPerRow: crop.width,
+      ),
+    );
+    final poses = await _detector.processImage(input);
+    if (poses.isEmpty) return null;
+    final raw = poses.first.landmarks;
+    final local = _side(
+      raw,
+      left: true,
+      width: crop.width,
+      height: crop.height,
+    );
+    final rightSide = _side(
+      raw,
+      left: false,
+      width: crop.width,
+      height: crop.height,
+    );
+    final localScore = local.values.fold<double>(
+      0,
+      (sum, point) => sum + point.confidence,
+    );
+    final rightScore = rightSide.values.fold<double>(
+      0,
+      (sum, point) => sum + point.confidence,
+    );
+    final chosen = localScore >= rightScore ? local : rightSide;
+    final mapped = <motion.PoseJoint, motion.PoseLandmark>{
+      for (final entry in chosen.entries)
+        entry.key: motion.PoseLandmark(
+          x: crop.fullFrameX(entry.value.x * crop.width),
+          y: crop.fullFrameY(entry.value.y * crop.height),
+          confidence: entry.value.confidence,
+        ),
+    };
+    final visible = raw.values
+        .where((point) => point.likelihood >= 0.2)
+        .toList(growable: false);
+    if (visible.length < 3) return null;
+    final minX = visible.map((p) => p.x).reduce((a, b) => a < b ? a : b);
+    final maxX = visible.map((p) => p.x).reduce((a, b) => a > b ? a : b);
+    final minY = visible.map((p) => p.y).reduce((a, b) => a < b ? a : b);
+    final maxY = visible.map((p) => p.y).reduce((a, b) => a > b ? a : b);
+    final left = crop.fullFrameX(minX);
+    final right = crop.fullFrameX(maxX);
+    final top = crop.fullFrameY(minY);
+    final bottom = crop.fullFrameY(maxY);
+    if (right <= left || bottom <= top) return null;
+    return PoseObservation(
+      landmarks: mapped,
+      bounds: NormalizedRect.fromLTRB(left, top, right, bottom),
     );
   }
 

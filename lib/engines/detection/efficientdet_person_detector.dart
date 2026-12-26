@@ -60,29 +60,10 @@ class EfficientDetPersonDetector {
     }).toList()
       ..sort((a, b) => b.confidence.compareTo(a.confidence));
 
-    // Some model outputs overlap for the same person. Keep the strongest
-    // detection instead of painting several boxes over one body.
-    final filtered = <PersonDetection>[];
-    for (final candidate in detections) {
-      if (filtered.every(
-        (accepted) => accepted.label != candidate.label ||
-            _intersectionOverUnion(candidate.box, accepted.box) < 0.55,
-      )) {
-        filtered.add(candidate);
-      }
-    }
-    return filtered;
-  }
-
-  double _intersectionOverUnion(NormalizedRect a, NormalizedRect b) {
-    final left = a.left > b.left ? a.left : b.left;
-    final top = a.top > b.top ? a.top : b.top;
-    final right = a.right < b.right ? a.right : b.right;
-    final bottom = a.bottom < b.bottom ? a.bottom : b.bottom;
-    if (right <= left || bottom <= top) return 0;
-    final intersection = (right - left) * (bottom - top);
-    final union = a.width * a.height + b.width * b.height - intersection;
-    return union <= 0 ? 0 : intersection / union;
+    // The detector performs NMS in its inference isolate already. A second
+    // app-side NMS can suppress two genuinely overlapping people, so preserve
+    // the detector's accepted results unchanged.
+    return detections;
   }
 
   Future<void> dispose() => _resource.dispose();

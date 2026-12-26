@@ -1,5 +1,9 @@
 name: Flutter Android ARM64 validation
 
+concurrency:
+  group: object-lock-arm64-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
     branches:

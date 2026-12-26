@@ -217,6 +217,9 @@ class PoseDetectionEngine {
     required int width,
     required int height,
   }) {
+    if (width <= 0 || height <= 0) {
+      throw ArgumentError('Pose landmark frame dimensions must be positive.');
+    }
     final result = <motion.PoseJoint, motion.PoseLandmark>{};
     const pairs = <(motion.PoseJoint, mlkit.PoseLandmarkType)>[
       (motion.PoseJoint.nose, mlkit.PoseLandmarkType.nose),
@@ -255,7 +258,14 @@ class PoseDetectionEngine {
     ];
     for (final pair in pairs) {
       final point = raw[pair.$2];
-      if (point == null || point.likelihood < 0.2) continue;
+      if (point == null ||
+          !point.x.isFinite ||
+          !point.y.isFinite ||
+          !point.likelihood.isFinite ||
+          point.likelihood < 0.2 ||
+          point.likelihood > 1) {
+        continue;
+      }
       result[pair.$1] = motion.PoseLandmark(
         x: point.x / width,
         y: point.y / height,

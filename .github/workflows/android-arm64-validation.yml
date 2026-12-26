@@ -1,9 +1,5 @@
 name: Flutter Android ARM64 validation
 
-concurrency:
-  group: object-lock-arm64-${{ github.ref }}
-  cancel-in-progress: true
-
 on:
   push:
     branches:
@@ -16,10 +12,14 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: object-lock-arm64-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   validate-and-build:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -28,7 +28,18 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
+
+      - name: Set up Python for mask model conversion
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install pinned TensorFlow converter
+        run: python -m pip install --disable-pip-version-check tensorflow-cpu==2.15.1
+
+      - name: Convert and validate owner-authorized mask model
+        run: python tool/convert_mask_model.py
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
@@ -36,33 +47,54 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Flutter version
-        run: flutter --version
+      - name: Generate Android platform scaffold
+        run: flutter create --platforms=android --project-name object_lock_ai .
+
+      - name: Test Android ABI configuration
+        run: python3 -m unittest discover -s tool -p 'test_*.py' -v
+
+      - name: Configure camera and microphone permissions
+        run: python3 tool/ensure_android_permissions.py
 
       - name: Resolve dependencies
         run: flutter pub get
 
+      - name: Cache verified model assets
+        uses: actions/cache@v5
+        with:
+          path: |
+            assets/object_detection/models
+            assets/face_detection_tflite/models
+          key: ${{ runner.os }}-verified-models-${{ hashFiles('pubspec.yaml') }}
+
+      - name: Bundle EfficientDet-Lite0 model
+        run: dart run object_detection:download_models --models efficientdet_lite0.tflite --no-pubspec
+
+      - name: Bundle face detection, landmark, and embedding models
+        run: dart run face_detection_tflite:download_models --models face_detection_back.tflite,face_landmark.tflite,intel0095_float32.tflite --no-pubspec
+
       - name: Analyze
-        run: flutter analyze --no-pub
+        run: flutter analyze
 
       - name: Run tests
-        run: flutter test --no-pub
+        run: flutter test --reporter expanded
 
       - name: Build release APK (ARM64 only)
-        run: flutter build apk --release --target-platform android-arm64 --no-pub
+        run: |
+          flutter build apk --release --target-platform android-arm64 --split-per-abi
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk build/app/outputs/flutter-apk/object-lock-ai-arm64-v8a-release.apk
 
       - name: Verify APK ABI
         shell: bash
         run: |
           set -euo pipefail
-          APK="build/app/outputs/flutter-apk/app-release.apk"
+          APK="build/app/outputs/flutter-apk/object-lock-ai-arm64-v8a-release.apk"
           test -s "$APK"
-          if ! unzip -l "$APK" | grep -q 'lib/arm64-v8a/'; then
-            echo "ARM64 native libraries were not found in the APK."
-            exit 1
-          fi
-          if unzip -l "$APK" | grep -Eq 'lib/(armeabi-v7a|x86|x86_64)/'; then
-            echo "Unexpected non-ARM64 native ABI found in the APK."
+          unzip -Z1 "$APK" | grep -q '^lib/arm64-v8a/'
+          unexpected="$(unzip -Z1 "$APK" | grep -E '^lib/(armeabi-v7a|x86|x86_64)/' || true)"
+          if [ -n "$unexpected" ]; then
+            echo "Unexpected non-ARM64 native libraries found in APK:"
+            printf '%s\\n' "$unexpected"
             exit 1
           fi
           sha256sum "$APK"
@@ -71,6 +103,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: object-lock-ai-arm64-release
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: build/app/outputs/flutter-apk/object-lock-ai-arm64-v8a-release.apk
           if-no-files-found: error
           retention-days: 14

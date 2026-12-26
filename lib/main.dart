@@ -988,7 +988,6 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         generation,
         tracked,
         frameTimestamp,
-        fromVideoRecording: fromVideoRecording,
       );
     } catch (error) {
       if (!mounted ||
@@ -1013,9 +1012,8 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     CameraController controller,
     int generation,
     List<TrackedPerson> tracked,
-    int timestampMs, {
-    required bool fromVideoRecording,
-  }) {
+    int timestampMs,
+  ) {
     if (!_poseFrameGate.tryStart(timestampMs)) return;
     final processing = _analyzeSelectedPose(
       image,

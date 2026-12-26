@@ -64,7 +64,16 @@ class Yuv420Nv21Converter {
       plane.bytesPerRow > 0 && plane.bytesPerPixel > 0;
 
   static int? _index(Yuv420PlaneData plane, int column, int row) {
-    final index = row * plane.bytesPerRow + column * plane.bytesPerPixel;
+    if (column < 0 ||
+        row < 0 ||
+        plane.bytesPerRow <= 0 ||
+        plane.bytesPerPixel <= 0) {
+      return null;
+    }
+    final columnOffset = column * plane.bytesPerPixel;
+    // Do not let an undersized row stride silently read the next row.
+    if (columnOffset >= plane.bytesPerRow) return null;
+    final index = row * plane.bytesPerRow + columnOffset;
     return index >= 0 && index < plane.bytes.length ? index : null;
   }
 }

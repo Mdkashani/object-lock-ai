@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_litert/flutter_litert.dart' show CameraFrameRotation;
 import 'package:object_lock_ai/engines/tracking/camera_motion_estimator.dart';
 
 void main() {
@@ -119,6 +120,33 @@ void main() {
         rowStride: 64,
       );
       expect(afterReset.isReliable, isFalse);
+    });
+
+
+    test('rotates raw camera motion into upright detector coordinates', () {
+      const raw = CameraMotionEstimate(
+        dxNormalized: 0.1,
+        dyNormalized: -0.2,
+        meanResidual: 4,
+        uniquenessMargin: 3,
+        isReliable: true,
+      );
+
+      final clockwise = raw.rotatedToUpright(CameraFrameRotation.cw90);
+      expect(clockwise.dxNormalized, 0.2);
+      expect(clockwise.dyNormalized, 0.1);
+
+      final upsideDown = raw.rotatedToUpright(CameraFrameRotation.cw180);
+      expect(upsideDown.dxNormalized, -0.1);
+      expect(upsideDown.dyNormalized, 0.2);
+
+      final counterClockwise = raw.rotatedToUpright(CameraFrameRotation.cw270);
+      expect(counterClockwise.dxNormalized, -0.2);
+      expect(counterClockwise.dyNormalized, -0.1);
+
+      final unchanged = raw.rotatedToUpright(null);
+      expect(unchanged.dxNormalized, 0.1);
+      expect(unchanged.dyNormalized, -0.2);
     });
 
     test('rejects invalid plane geometry', () {

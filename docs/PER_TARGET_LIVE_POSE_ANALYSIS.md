@@ -50,7 +50,7 @@ The ML Kit native inference itself, real multi-person overlays, and camera rotat
 - The tracker uses detector-box IoU association for short-term tracks. Crossings, long occlusion, similar overlapping people, or abrupt camera movement can still cause temporary track-ID switches. A track ID is not a verified identity.
 - The current overlay renders 12 major bilateral joints, not all 33 ML Kit landmarks.
 - The single-image mode performs independent person detection per ROI and can cost more CPU than stream mode. The three-target cap is a safety bound, not a measured Galaxy A16 optimum.
-- A pose result can be unavailable for small, occluded, cropped, or low-confidence people.
+- ML Kit recommends a 480×360 input image and sufficient source detail; its Android guidance says the person should occupy a significant portion of the image (roughly at least 256×256 pixels for best accuracy). Upscaling a small crop meets tensor dimensions but cannot restore missing source detail. Distant, occluded, cropped, or low-confidence people may still produce no reliable pose.
 - Physical validation must cover at least two people simultaneously, focus switching, one-person disappearance/reappearance, front/back camera, four orientations, LIVE, and RECORD.
 
 ## Release acceptance

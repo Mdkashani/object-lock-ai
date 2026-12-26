@@ -12,6 +12,18 @@ bool shouldSuspendCameraForLifecycleState(AppLifecycleState state) =>
 ///
 /// Raw camera callbacks deliberately do not update this timestamp: they can
 /// continue arriving while inference is stalled or failing.
+bool isPoseFrameFresh({
+  required int nowMs,
+  required int frameTimestampMs,
+  Duration maximumAge = const Duration(milliseconds: 1500),
+}) {
+  if (nowMs < 0 || frameTimestampMs < 0 || maximumAge <= Duration.zero) {
+    throw ArgumentError('Pose freshness timestamps and maximum age must be valid.');
+  }
+  return nowMs >= frameTimestampMs &&
+      nowMs - frameTimestampMs < maximumAge.inMilliseconds;
+}
+
 bool isRecordingAnalysisStale({
   required int nowMs,
   required int lastProcessedAtMs,

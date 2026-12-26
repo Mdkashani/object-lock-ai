@@ -304,10 +304,7 @@ class PersonOverlayPainter extends CustomPainter {
     };
     for (final landmarks in poseSets) {
       final hasBilateral = landmarks.keys.any(
-        (joint) => joint == PoseJoint.leftShoulder ||
-            joint == PoseJoint.rightShoulder ||
-            joint == PoseJoint.leftHip ||
-            joint == PoseJoint.rightHip,
+        (joint) => !legacyAliases.contains(joint),
       );
       final connections = hasBilateral
           ? bilateralConnections

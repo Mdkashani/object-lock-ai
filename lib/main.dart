@@ -100,6 +100,8 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   final MotionAnalyzer _motionAnalyzer = MotionAnalyzer();
   final PoseDetectionEngine _poseDetectionEngine = PoseDetectionEngine();
   final PoseTrackStore _poseTrackStore = PoseTrackStore();
+  int _poseTargetCursor = 0;
+  static const int _maxPoseTargetsPerFrame = 3;
   ExerciseProfile _exerciseProfile = ExerciseProfile.squat;
   late ExerciseMotionAnalyzer _exerciseAnalyzer =
       ExerciseMotionAnalyzer(profile: _exerciseProfile);
@@ -1013,11 +1015,31 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     required bool fromVideoRecording,
   }) async {
     final selectedIds = _multiTargetSelection.selectedTrackIds;
-    final targets = tracked
+    final visibleTargets = tracked
         .where((track) =>
             selectedIds.contains(track.trackId) &&
             track.detection.label.toLowerCase() == 'person')
         .toList(growable: false);
+    final activeTarget = visibleTargets.where(
+      (track) => track.trackId == _multiTargetSelection.activeTrackId,
+    );
+    final remainingTargets = visibleTargets
+        .where((track) => track.trackId != _multiTargetSelection.activeTrackId)
+        .toList(growable: false);
+    final rotatedTargets = remainingTargets.isEmpty
+        ? remainingTargets
+        : [
+            for (var i = 0; i < remainingTargets.length; i++)
+              remainingTargets[(_poseTargetCursor + i) % remainingTargets.length],
+          ];
+    final targets = [
+      ...activeTarget,
+      ...rotatedTargets,
+    ].take(_maxPoseTargetsPerFrame).toList(growable: false);
+    if (remainingTargets.isNotEmpty) {
+      _poseTargetCursor = (_poseTargetCursor + _maxPoseTargetsPerFrame) %
+          remainingTargets.length;
+    }
     if (targets.isEmpty) {
       _poseTrackStore.retainOnly(const {});
       if (mounted) {

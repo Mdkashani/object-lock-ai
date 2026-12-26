@@ -33,6 +33,7 @@ import 'features/live_camera/frame_processing_gate.dart';
 import 'features/live_camera/person_overlay_painter.dart';
 import 'features/live_camera/person_selection.dart';
 import 'features/live_camera/pose_track_store.dart';
+import 'features/live_camera/pose_target_scheduler.dart';
 import 'features/live_camera/face_track_identity_association.dart';
 import 'features/live_camera/face_match_stability_gate.dart';
 import 'features/live_camera/recording_session_paths.dart';
@@ -100,7 +101,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   final MotionAnalyzer _motionAnalyzer = MotionAnalyzer();
   final PoseDetectionEngine _poseDetectionEngine = PoseDetectionEngine();
   final PoseTrackStore _poseTrackStore = PoseTrackStore();
-  int _poseTargetCursor = 0;
+  final PoseTargetScheduler _poseTargetScheduler = PoseTargetScheduler();
   static const int _maxPoseTargetsPerFrame = 3;
   ExerciseProfile _exerciseProfile = ExerciseProfile.squat;
   late ExerciseMotionAnalyzer _exerciseAnalyzer =
@@ -126,7 +127,6 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   String _sportsMessage = 'تحلیل ورزشی غیرفعال است.';
   String _frameDiagnosticsMessage = 'هنوز ضبطی انجام نشده است.';
   bool _sportsAnalysisEnabled = false;
-  Map<PoseJoint, PoseLandmark> _poseLandmarks = const {};
   String _faceLandmarkMessage = 'در حال راه‌اندازی تشخیص نقاط چهره…';
   String _faceIdentityMessage = 'در حال راه‌اندازی تطبیق هویت چهره…';
   String _maskMessage = 'در حال راه‌اندازی تشخیص ماسک…';
@@ -190,7 +190,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     _motionFrameGate.reset();
     _poseFrameGate.reset();
     _exerciseAnalyzer.reset();
-    _poseLandmarks = const {};
+    _poseTargetScheduler.reset();
     _poseTrackStore.clear();
     _lastMotionUiUpdateMs = -1;
     _trackedPeople = const [];
@@ -1015,38 +1015,18 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     required bool fromVideoRecording,
   }) async {
     final selectedIds = _multiTargetSelection.selectedTrackIds;
-    final visibleTargets = tracked
-        .where((track) =>
-            selectedIds.contains(track.trackId) &&
-            track.detection.label.toLowerCase() == 'person')
-        .toList(growable: false);
-    final activeTarget = visibleTargets.where(
-      (track) => track.trackId == _multiTargetSelection.activeTrackId,
+    final targets = _poseTargetScheduler.select(
+      tracked: tracked,
+      selectedTrackIds: selectedIds,
+      activeTrackId: _multiTargetSelection.activeTrackId,
+      maxTargets: _maxPoseTargetsPerFrame,
     );
-    final remainingTargets = visibleTargets
-        .where((track) => track.trackId != _multiTargetSelection.activeTrackId)
-        .toList(growable: false);
-    final rotatedTargets = remainingTargets.isEmpty
-        ? remainingTargets
-        : [
-            for (var i = 0; i < remainingTargets.length; i++)
-              remainingTargets[(_poseTargetCursor + i) % remainingTargets.length],
-          ];
-    final targets = [
-      ...activeTarget,
-      ...rotatedTargets,
-    ].take(_maxPoseTargetsPerFrame).toList(growable: false);
-    if (remainingTargets.isNotEmpty) {
-      _poseTargetCursor = (_poseTargetCursor + 1) %
-          remainingTargets.length;
-    }
     if (targets.isEmpty) {
       // Keep selected LOST tracks' last pose only until PoseTrackStore's
       // independent 1.5s expiry. A single missed detector frame must not
       // erase every selected person's pose state at once.
       if (mounted) {
         setState(() {
-          _poseLandmarks = const {};
           _sportsMessage = selectedIds.isEmpty
               ? 'یک یا چند شخص را برای تحلیل حرکات انتخاب کنید.'
               : 'در انتظار بازگشت اشخاص انتخاب‌شده؛ اسکلت‌های منقضی‌شده حذف می‌شوند.';
@@ -1126,9 +1106,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     }
 
     if (!mounted) return;
-    final activePose = _poseTrackStore.states[activeId]?.landmarks ?? const {};
     setState(() {
-      _poseLandmarks = activePose;
       if (!_sportsAnalysisEnabled) {
         _sportsMessage =
             'تحلیل حرکات مستقل فعال • ${_poseTrackStore.states.length} سوژه • موفق: $analyzed • ناموفق: $failed';
@@ -1472,7 +1450,6 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         }
         setState(() {
           _trackingFrameStale = true;
-          _poseLandmarks = const {};
           _faceLandmarks = const [];
           _maskObservations = const [];
           _latestFaceEmbeddings = const [];
@@ -1761,7 +1738,6 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                 onChanged: (_isVideoBusy) ? null : (enabled) {
                   setState(() {
                     _sportsAnalysisEnabled = enabled;
-                    _poseLandmarks = const {};
                     _exerciseAnalyzer.reset();
                     _sportsMessage = enabled
                         ? 'یک شخص را انتخاب کنید؛ تحلیل وضعیت بدن آغاز می‌شود.'
@@ -1792,7 +1768,6 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                   setState(() {
                     _exerciseProfile = profile;
                     _exerciseAnalyzer = ExerciseMotionAnalyzer(profile: profile);
-                    _poseLandmarks = const {};
                     _sportsMessage = 'تمرین ${profile.name} انتخاب شد؛ حرکت کامل را اجرا کنید.';
                   });
                   setSheetState(() {});
@@ -2204,9 +2179,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                                  faceLandmarks: _trackingFrameStale
                                      ? const []
                                      : _faceLandmarks,
-                                 poseLandmarks: _trackingFrameStale
-                                     ? const {}
-                                     : _poseLandmarks,
+                                 poseLandmarks: const {},
                                  poseLandmarksByTrack: _trackingFrameStale
                                      ? const {}
                                      : {

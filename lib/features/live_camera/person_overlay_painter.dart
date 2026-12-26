@@ -250,11 +250,18 @@ class PersonOverlayPainter extends CustomPainter {
             ? <Map<PoseJoint, PoseLandmark>>[poseLandmarks]
             : const <Map<PoseJoint, PoseLandmark>>[];
     const connections = [
-      (PoseJoint.shoulder, PoseJoint.elbow),
-      (PoseJoint.elbow, PoseJoint.wrist),
-      (PoseJoint.shoulder, PoseJoint.hip),
-      (PoseJoint.hip, PoseJoint.knee),
-      (PoseJoint.knee, PoseJoint.ankle),
+      (PoseJoint.leftShoulder, PoseJoint.leftElbow),
+      (PoseJoint.leftElbow, PoseJoint.leftWrist),
+      (PoseJoint.rightShoulder, PoseJoint.rightElbow),
+      (PoseJoint.rightElbow, PoseJoint.rightWrist),
+      (PoseJoint.leftShoulder, PoseJoint.rightShoulder),
+      (PoseJoint.leftHip, PoseJoint.rightHip),
+      (PoseJoint.leftShoulder, PoseJoint.leftHip),
+      (PoseJoint.rightShoulder, PoseJoint.rightHip),
+      (PoseJoint.leftHip, PoseJoint.leftKnee),
+      (PoseJoint.leftKnee, PoseJoint.leftAnkle),
+      (PoseJoint.rightHip, PoseJoint.rightKnee),
+      (PoseJoint.rightKnee, PoseJoint.rightAnkle),
     ];
     for (final landmarks in poseSets) {
       final posePoints = <PoseJoint, Offset>{};

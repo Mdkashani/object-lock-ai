@@ -1,9 +1,6 @@
 name: Flutter Android ARM64 validation
 
 on:
-  push:
-    branches:
-      - feat/per-target-live-pose-analysis
   pull_request:
     branches:
       - fix/recording-tracking-sports-motion

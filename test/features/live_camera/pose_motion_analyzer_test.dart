@@ -109,25 +109,29 @@ void main() {
       }
 
       analyzer.retainOnly({2});
-      expect(
-        () => analyzer.analyze(
-          trackId: 1,
-          timestampMs: 2000,
-          landmarks: samplePose(),
-          imageAspectRatio: 1,
-        ),
-        returnsNormally,
+      final retained = analyzer.analyze(
+        trackId: 2,
+        timestampMs: 2000,
+        landmarks: samplePose(),
+        imageAspectRatio: 1,
       );
+      final removed = analyzer.analyze(
+        trackId: 1,
+        timestampMs: 2000,
+        landmarks: samplePose(leftAnkleX: 0.4, leftAnkleY: 0.5),
+        imageAspectRatio: 1,
+      );
+      expect(retained.maximumAngularVelocityDegreesPerSecond, closeTo(0, 0.01));
+      expect(removed.maximumAngularVelocityDegreesPerSecond, isNull);
+
       analyzer.remove(2);
-      expect(
-        () => analyzer.analyze(
-          trackId: 2,
-          timestampMs: 1000,
-          landmarks: samplePose(),
-          imageAspectRatio: 1,
-        ),
-        returnsNormally,
+      final reset = analyzer.analyze(
+        trackId: 2,
+        timestampMs: 3000,
+        landmarks: samplePose(leftAnkleX: 0.4, leftAnkleY: 0.5),
+        imageAspectRatio: 1,
       );
+      expect(reset.maximumAngularVelocityDegreesPerSecond, isNull);
     });
 
     test('rejects non-monotonic timestamps and invalid aspect ratios', () {

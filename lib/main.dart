@@ -1023,7 +1023,6 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       generation,
       tracked,
       timestampMs,
-      fromVideoRecording: fromVideoRecording,
     );
     _poseProcessing = processing;
     unawaited(processing.whenComplete(() {
@@ -1039,9 +1038,8 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     CameraController controller,
     int generation,
     List<TrackedPerson> tracked,
-    int timestampMs, {
-    required bool fromVideoRecording,
-  }) async {
+    int timestampMs,
+  ) async {
     final selectedIds = _multiTargetSelection.selectedTrackIds;
     final targets = _poseTargetScheduler.select(
       tracked: tracked,

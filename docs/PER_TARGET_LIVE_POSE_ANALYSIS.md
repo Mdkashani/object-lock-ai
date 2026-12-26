@@ -1,87 +1,62 @@
-# Per-target live pose analysis
+# Per-target LIVE and RECORD pose analysis
 
-## Product requirement
+## Current design
 
-Pose analysis is a core Tracking capability, not a Coach-only mode. In LIVE and RECORD, every user-selected person target can independently display its pose skeleton and motion metrics. Selecting another target must not replace the first target's pose state.
+Pose inference is a Tracking capability and is not gated by Coach mode.
 
-## Current implementation gap (verified at PR21 head)
+1. EfficientDet-Lite0 detects people and the tracker assigns temporary per-session track IDs.
+2. The user can select multiple tracks. Only selected tracks whose detector category is `person` enter the pose scheduler.
+3. The active person is prioritized. Other selected people are scheduled round-robin, with a maximum of three ROI inferences per detector cycle.
+4. The camera's YUV420 planes are packed into NV21 with row/pixel-stride validation.
+5. The packed frame is rotated into the upright detector coordinate space before cropping. This keeps ROI coordinates consistent for 0°, 90°, 180°, and 270° camera orientations.
+6. Each person's ROI is cropped independently, resized while preserving aspect ratio to meet ML Kit's recommended 480×360 minimum input floor (with a bounded maximum dimension), and passed to ML Kit in single-image mode. Single-image mode is intentional: a shared stream-mode detector would carry person-tracking state from one person's crop into the next person's crop.
+7. Crop-local landmarks and pose bounds are mapped back to normalized full-frame coordinates and stored under the originating track ID.
+8. The overlay paints each selected track's bilateral major-joint skeleton independently. It includes left/right shoulders, elbows, wrists, hips, knees, and ankles (12 major joints), not every one of ML Kit's 33 landmarks.
+9. A 250 ms expiry timer clears stale track poses independently after 1.5 seconds, even if camera inference stops producing successful detections.
 
-- `PoseDetectionEngine.detect` returns only `poses.first` from ML Kit.
-- `_analyzeSelectedPose` reads only `_multiTargetSelection.activeTrackId`.
-- UI stores one `_poseLandmarks` map and one `_sportsMessage`.
-- `ExerciseMotionAnalyzer` already keys repetition state by `trackId`, but only one pose observation is currently supplied.
-- The current pose result is associated by bounding-box IoU; this is insufficient for multiple simultaneous targets.
+## Coach behavior
 
-## Proposed implementation
+- General pose inference runs with Coach disabled.
+- Coach exercise repetition analysis is optional and consumes the active person's pose.
+- Coach mode does not own, start, or gate the underlying pose inference pipeline.
+- Non-person targets never enter the pose scheduler. Their generic object tracking and motion behavior remains separate.
 
-### 1. Per-target inference using ROI crops
+## Scheduling and performance limits
 
-Keep the existing ML Kit pose model initially. For each selected, currently visible person track:
+- Pose inference calls are sequential, not concurrent.
+- The active selected person is first; remaining people rotate fairly.
+- At most three person ROIs are processed in one scheduler cycle.
+- The frame gate spaces scheduler cycles by at least 250 ms.
+- The same pipeline is used for LIVE preview and the camera recording callback.
+- The NV21 conversion/rotation result is cached for all ROI crops from the same camera frame.
+- The app is Android-first. Pose inference currently rejects non-Android platforms.
+- Galaxy A16 latency, thermal load, RAM use, battery use, and dropped-frame impact have not been physically measured.
 
-1. Crop that track's normalized bounding box from the camera YUV420 frame, with a configurable padding margin and clamping to frame bounds.
-2. Convert the cropped YUV420 planes to NV21 using stride-aware sampling.
-3. Run pose inference on that crop.
-4. Transform crop-local landmark coordinates back into full-frame normalized coordinates.
-5. Associate the result only with the originating `trackId`; never match it to another track by global IoU alone.
+## Regression coverage
 
-This uses the current single-person pose detector multiple times on isolated person regions, rather than pretending ML Kit's first pose is a multi-person result.
+Automated tests cover:
+- NV21 conversion, padded rows, pixel stride, and invalid row-stride rejection.
+- NV21 90°, 180°, and 270° luma/chroma rotation, including VU pair order.
+- ROI crop bounds and crop-to-full-frame coordinate mapping.
+- NV21 ROI resizing, aspect-ratio preservation, and malformed input rejection.
+- Independent pose state by track ID, focus changes, independent stale expiry, and invalid landmark rejection.
+- Person-only scheduler filtering, active-target priority, round-robin fairness, and inference budget validation.
+- Camera-motion vector rotation into the same upright coordinate space as detector boxes.
 
-### 2. Per-target state
+The ML Kit native inference itself, real multi-person overlays, and camera rotation behavior still require physical-device validation.
 
-Replace the singleton pose state with a map keyed by track ID:
+## Known limitations
 
-- pose landmarks and confidence
-- last successful pose timestamp
-- joint-angle/motion metrics
-- analysis freshness / unavailable reason
-- exercise repetition state (only when the user explicitly enables a Coach exercise profile)
+- The tracker uses detector-box IoU association for short-term tracks. Crossings, long occlusion, similar overlapping people, or abrupt camera movement can still cause temporary track-ID switches. A track ID is not a verified identity.
+- The current overlay renders 12 major bilateral joints, not all 33 ML Kit landmarks.
+- The single-image mode performs independent person detection per ROI and can cost more CPU than stream mode. The three-target cap is a safety bound, not a measured Galaxy A16 optimum.
+- A pose result can be unavailable for small, occluded, cropped, or low-confidence people.
+- Physical validation must cover at least two people simultaneously, focus switching, one-person disappearance/reappearance, front/back camera, four orientations, LIVE, and RECORD.
 
-Keep the map independent of `MultiTargetSelection` so switching the focused target does not erase other selected targets' overlays.
+## Release acceptance
 
-### 3. Scheduling and performance
-
-- Process selected visible people sequentially, not concurrently, to avoid camera/ML Kit contention.
-- Apply a bounded inference budget: begin with a 250–400 ms per-target interval and a small configurable maximum number of simultaneous pose targets; profile on Galaxy A16 before raising limits.
-- Prioritize the focused target, then round-robin remaining selected targets.
-- Drop stale pose overlays after 1.5 seconds; never leave frozen skeletons on screen.
-- Keep object tracking and face/mask processing independent. Pose inference must not block detector frame processing.
-- During recording, use the same scheduler and freshness checks as LIVE.
-
-### 4. Overlay and interaction
-
-- Draw each target's skeleton using its own `trackId` and full-frame coordinates.
-- Keep the selected-target bounding boxes and names visible independently of pose availability.
-- Show a compact per-target status: pose active, partial/low confidence, temporarily unavailable, or LOST.
-- Tapping a target toggles selection; selecting multiple people preserves each pose layer.
-- Coach remains a secondary, currently disabled destination. It may consume the same per-target pose stream later; it must not own or gate pose detection.
-
-### 5. Non-human targets
-
-For vehicles and other objects, do not run human pose estimation. Their Tracking detail panel should show trajectory, direction, relative speed (only when calibrated), and motion state. Human skeleton analysis is only valid for person targets.
-
-## Required tests (TDD)
-
-1. RED: a regression test proves two selected person IDs cannot share or overwrite pose landmarks.
-2. RED: switching focused target leaves the other selected target's pose state intact.
-3. RED: crop transform maps all four corners and interior landmarks correctly back to full-frame coordinates.
-4. RED: invalid/out-of-frame/tiny crops are rejected safely.
-5. RED: stale pose for one target is cleared without clearing another target's fresh pose.
-6. RED: non-person targets never enter the pose inference queue.
-7. GREEN: implement ROI crop, coordinate transform, per-track state and fair bounded scheduler until tests pass.
-8. REFACTOR: review frame lifecycle, memory, inference serialization, and recording behavior.
-
-## Acceptance criteria
-
-- At least two selected people show independent, correctly positioned skeletons in LIVE.
-- The same behavior works while RECORD is active.
-- Switching focus does not change either person's track-to-pose association.
-- A missing/low-confidence pose hides only that target's skeleton.
-- Non-human targets retain generic motion analysis without pose overlays.
-- Flutter analyze, full automated test suite, ARM64 release build, and Galaxy A16 physical validation are reported separately. No physical validation is claimed unless performed.
-
-## Constraints
-
-- Do not modify `main`.
-- Work only on `feat/per-target-live-pose-analysis`.
-- Keep ARM64-only release output; PR13 multi-ABI packaging remains excluded.
-- Do not claim completion or ship an APK before automated verification.
+- `flutter analyze` succeeds on the exact PR head.
+- The complete Flutter test suite succeeds on the exact PR head.
+- The ARM64-only release APK builds and its native ABI contents are verified.
+- A physical Galaxy A16 test confirms independent skeletons for at least two selected people in LIVE and RECORD, correct rotation mapping, independent stale clearing, and acceptable performance.
+- Do not merge to `main` or claim device completion before those gates are evidenced.

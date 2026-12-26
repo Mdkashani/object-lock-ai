@@ -1041,11 +1041,15 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
           remainingTargets.length;
     }
     if (targets.isEmpty) {
-      _poseTrackStore.retainOnly(const {});
+      // Keep selected LOST tracks' last pose only until PoseTrackStore's
+      // independent 1.5s expiry. A single missed detector frame must not
+      // erase every selected person's pose state at once.
       if (mounted) {
         setState(() {
           _poseLandmarks = const {};
-          _sportsMessage = 'یک یا چند شخص را برای تحلیل حرکات انتخاب کنید.';
+          _sportsMessage = selectedIds.isEmpty
+              ? 'یک یا چند شخص را برای تحلیل حرکات انتخاب کنید.'
+              : 'در انتظار بازگشت اشخاص انتخاب‌شده؛ اسکلت‌های منقضی‌شده حذف می‌شوند.';
         });
       }
       return;

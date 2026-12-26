@@ -47,6 +47,15 @@ class PoseTrackStore {
       remove(trackId);
       return;
     }
+    for (final point in landmarks.values) {
+      if (!point.x.isFinite ||
+          !point.y.isFinite ||
+          !point.confidence.isFinite ||
+          point.confidence < 0 ||
+          point.confidence > 1) {
+        throw ArgumentError('Pose landmarks must contain finite coordinates and confidence in [0, 1].');
+      }
+    }
     _states[trackId] = PoseTrackState(
       trackId: trackId,
       lastUpdatedAtMs: timestampMs,

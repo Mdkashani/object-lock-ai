@@ -44,21 +44,32 @@ class EfficientDetPersonDetector {
       ),
     );
 
-    final detections = objects.map((object) {
+    final detections = <PersonDetection>[];
+    for (final object in objects) {
       final size = object.originalSize;
+      if (!size.width.isFinite ||
+          !size.height.isFinite ||
+          size.width <= 0 ||
+          size.height <= 0) {
+        continue;
+      }
       final box = object.boundingBox;
-      return PersonDetection(
-        box: NormalizedRect.fromLTRB(
-          box.topLeft.x / size.width,
-          box.topLeft.y / size.height,
-          box.bottomRight.x / size.width,
-          box.bottomRight.y / size.height,
-        ),
-        confidence: object.score,
-        label: object.categoryName,
-      );
-    }).toList()
-      ..sort((a, b) => b.confidence.compareTo(a.confidence));
+      try {
+        detections.add(PersonDetection(
+          box: NormalizedRect.fromLTRB(
+            box.topLeft.x / size.width,
+            box.topLeft.y / size.height,
+            box.bottomRight.x / size.width,
+            box.bottomRight.y / size.height,
+          ),
+          confidence: object.score,
+          label: object.categoryName,
+        ));
+      } on ArgumentError {
+        // Ignore one malformed detector result without dropping the frame.
+      }
+    }
+    detections.sort((a, b) => b.confidence.compareTo(a.confidence));
 
     // The detector performs NMS in its inference isolate already. A second
     // app-side NMS can suppress two genuinely overlapping people, so preserve

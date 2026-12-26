@@ -1,4 +1,5 @@
 import '../../engines/motion/exercise_motion_analyzer.dart';
+import 'pose_motion_analyzer.dart';
 
 /// Immutable pose observation belonging to one detector track.
 class PoseTrackState {
@@ -35,6 +36,7 @@ class PoseTrackStore {
     required int trackId,
     required int timestampMs,
     required Map<PoseJoint, PoseLandmark> landmarks,
+    PoseMotionMetrics? motion,
   }) {
     if (trackId < 0 || timestampMs < 0) {
       throw ArgumentError('Track IDs and timestamps must be non-negative.');

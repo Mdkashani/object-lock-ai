@@ -86,9 +86,9 @@ This audit found and corrected several cross-module issues rather than adding ne
 5. **Face identity:** calibrate false-accept/false-reject behavior with consented data; masked-face identity is not validated. Keep candidate labels explicitly unverified.
 6. **Mask classifier:** evaluate false-positive/false-negative rates on representative consented samples and resolve third-party training-data provenance.
 7. **Recording data protection:** recordings remain in app-private storage but are not encrypted as a media vault. Define an at-rest encryption and retention policy before storing sensitive footage long-term; deletion is not guaranteed secure erasure on flash storage.
-7. **Privacy/legal:** document recording notice/authorization, biometric retention limits, deletion/appeal procedures, and commercial-use legal review of model provenance.
-8. **Recording:** verify actual microphone/camera concurrency, audio start offset, MP4 muxing, thumbnail generation, gallery export, and interruption recovery on a physical device.
-9. **Platform support:** pose inference is Android-only; iOS, web, desktop, and external CCTV/IP-camera paths are not release-validated.
+8. **Privacy/legal:** document recording notice/authorization, biometric retention limits, deletion/appeal procedures, and commercial-use legal review of model provenance.
+9. **Recording:** verify actual microphone/camera concurrency, audio start offset, MP4 muxing, thumbnail generation, gallery export, and interruption recovery on a physical device.
+10. **Platform support:** pose inference is Android-only; iOS, web, desktop, and external CCTV/IP-camera paths are not release-validated.
 
 ## Merge and delivery policy
 

@@ -1288,6 +1288,13 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
           'روی کادر یک شخص یا شیء تشخیص‌داده‌شده بزنید؛ لمس فضای خالی قفل ایجاد نمی‌کند.');
       return;
     }
+    final isAlreadySelected =
+        _multiTargetSelection.selectedTrackIds.contains(selected.trackId);
+    if (!isAlreadySelected && !_multiTargetSelection.canAddMore) {
+      setState(() => _detectionMessage =
+          'برای حفظ نرخ تحلیل، حداکثر ${MultiTargetSelection.maximumSelectedTracks} سوژه را هم‌زمان انتخاب کنید.');
+      return;
+    }
     final isNowSelected = _multiTargetSelection.toggle(selected);
     setState(() {
       _detectionMessage = !isNowSelected

@@ -32,6 +32,7 @@ import 'features/live_camera/camera_lifecycle_policy.dart';
 import 'features/live_camera/frame_processing_gate.dart';
 import 'features/live_camera/person_overlay_painter.dart';
 import 'features/live_camera/person_selection.dart';
+import 'features/live_camera/pose_track_store.dart';
 import 'features/live_camera/face_track_identity_association.dart';
 import 'features/live_camera/face_match_stability_gate.dart';
 import 'features/live_camera/recording_session_paths.dart';
@@ -98,6 +99,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   );
   final MotionAnalyzer _motionAnalyzer = MotionAnalyzer();
   final PoseDetectionEngine _poseDetectionEngine = PoseDetectionEngine();
+  final PoseTrackStore _poseTrackStore = PoseTrackStore();
   ExerciseProfile _exerciseProfile = ExerciseProfile.squat;
   late ExerciseMotionAnalyzer _exerciseAnalyzer =
       ExerciseMotionAnalyzer(profile: _exerciseProfile);
@@ -187,6 +189,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     _poseFrameGate.reset();
     _exerciseAnalyzer.reset();
     _poseLandmarks = const {};
+    _poseTrackStore.clear();
     _lastMotionUiUpdateMs = -1;
     _trackedPeople = const [];
     _multiTargetSelection.clear();
@@ -898,6 +901,8 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
 
       // Every selected detector subject follows its own track ID independently.
       _multiTargetSelection.updateFromTracks(tracked);
+      _poseTrackStore.retainOnly(_multiTargetSelection.selectedTrackIds);
+      _poseTrackStore.expireStale(nowMs: frameTimestamp);
       for (final current in tracked) {
         final identityKey = current.identityKey;
         if (identityKey == null ||
@@ -1068,6 +1073,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       if (currentSelected == null ||
           observation == null ||
           _intersectionOverUnion(observation.bounds, currentSelected.detection.box) < 0.12) {
+        _poseTrackStore.remove(selectedTrackId);
         setState(() {
           _poseLandmarks = const {};
           _sportsMessage =
@@ -1076,6 +1082,11 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         return;
       }
 
+      _poseTrackStore.update(
+        trackId: selectedTrackId,
+        timestampMs: timestampMs,
+        landmarks: observation.landmarks,
+      );
       final result = _exerciseAnalyzer.analyze(
         trackId: currentSelected.trackId,
         timestampMs: timestampMs,
@@ -1089,6 +1100,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
             : 'نقاط مفصلی کافی یا قابل‌اعتماد نیستند؛ شمارش متوقف شد.';
       });
     } catch (error) {
+      _poseTrackStore.remove(selectedTrackId);
       if (!mounted) return;
       setState(() {
         _poseLandmarks = const {};
@@ -2168,6 +2180,12 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                                  poseLandmarks: _trackingFrameStale
                                      ? const {}
                                      : _poseLandmarks,
+                                 poseLandmarksByTrack: _trackingFrameStale
+                                     ? const {}
+                                     : {
+                                         for (final entry in _poseTrackStore.states.entries)
+                                           entry.key: entry.value.landmarks,
+                                       },
                               ),
                               child: const SizedBox.expand(),
                             ),

@@ -247,6 +247,7 @@ class MultiTargetSelection {
       remove(id);
       return false;
     }
+    if (!canAddMore) return false;
     _boxes[id] = person.detection.box;
     _lostTrackIds.remove(id);
     _activeTrackId = id;

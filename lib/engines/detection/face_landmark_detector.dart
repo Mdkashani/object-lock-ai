@@ -163,8 +163,9 @@ Uint8List convertYuv420PlanesToNv21({
   final output = Uint8List(ySize + ySize ~/ 2);
   for (var row = 0; row < height; row++) {
     for (var column = 0; column < width; column++) {
-      final sourceIndex = row * yRowStride + column * yPixelStride;
-      if (sourceIndex >= yBytes.length) {
+      final columnOffset = column * yPixelStride;
+      final sourceIndex = row * yRowStride + columnOffset;
+      if (columnOffset >= yRowStride || sourceIndex >= yBytes.length) {
         throw ArgumentError('Y plane is shorter than its declared strides.');
       }
       output[row * width + column] = yBytes[sourceIndex];
@@ -174,9 +175,14 @@ Uint8List convertYuv420PlanesToNv21({
   var outputIndex = ySize;
   for (var row = 0; row < height ~/ 2; row++) {
     for (var column = 0; column < width ~/ 2; column++) {
-      final uIndex = row * uRowStride + column * uPixelStride;
-      final vIndex = row * vRowStride + column * vPixelStride;
-      if (uIndex >= uBytes.length || vIndex >= vBytes.length) {
+      final uColumnOffset = column * uPixelStride;
+      final vColumnOffset = column * vPixelStride;
+      final uIndex = row * uRowStride + uColumnOffset;
+      final vIndex = row * vRowStride + vColumnOffset;
+      if (uColumnOffset >= uRowStride ||
+          vColumnOffset >= vRowStride ||
+          uIndex >= uBytes.length ||
+          vIndex >= vBytes.length) {
         throw ArgumentError('Chroma plane is shorter than its declared strides.');
       }
       output[outputIndex++] = vBytes[vIndex];

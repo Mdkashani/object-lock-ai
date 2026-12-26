@@ -37,6 +37,8 @@ class ObjectLockApp extends StatelessWidget {
       );
 }
 
+enum CameraMode { live, record }
+
 class CameraHomeScreen extends StatefulWidget {
   const CameraHomeScreen({super.key});
 
@@ -70,14 +72,23 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   int _activeCameraIndex = 0;
   int _cameraGeneration = 0;
 
+  CameraMode _mode = CameraMode.live;
   bool _isRecording = false;
   bool _isVideoRecording = false;
   bool _isVideoBusy = false;
   bool _isBusy = false;
+  bool _isSuspending = false;
+  Future<void>? _videoOperation;
+  Future<void>? _audioOperation;
+  bool _resumeVideoAfterLifecycle = false;
+  bool _resumeRequested = false;
+  bool _resumeInProgress = false;
   String? _lastVideoPath;
   String? _videoMessage;
   String? _lastRecordingPath;
   String? _message;
+
+  bool get _modeLocked => _isBusy || _isVideoBusy || _isRecording || _isVideoRecording;
 
   @override
   void initState() {
@@ -184,31 +195,100 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   }
 
   Future<void> _suspendCamera() async {
-    if (_isVideoRecording) {
-      await _stopVideoRecording(resumeDetection: false);
+    if (_isSuspending) return;
+    _isSuspending = true;
+    try {
+      final pendingVideoOperation = _videoOperation;
+      if (pendingVideoOperation != null) await pendingVideoOperation;
+      final pendingAudioOperation = _audioOperation;
+      if (pendingAudioOperation != null) await pendingAudioOperation;
+
+      // Preserve only an actively recording video session. On resume it is
+      // finalized as one file and continued in a new MP4 segment.
+      _resumeVideoAfterLifecycle = _isVideoRecording;
+      if (_isRecording) {
+        await _stopRecording();
+        if (_isRecording) {
+          // Make a second best-effort stop before the app loses foreground access.
+          try {
+            final path = await _recorder.stop();
+            _isRecording = false;
+            if (path != null) _lastRecordingPath = path;
+            if (mounted) {
+              setState(() => _message =
+                  'Microphone recording stopped during app suspension.');
+            }
+          } catch (error) {
+            _isRecording = false;
+            if (mounted) {
+              setState(() => _message =
+                  'Microphone stop failed during suspension: $error');
+            }
+          }
+        }
+      }
+      if (_isVideoRecording) {
+        await _stopVideoRecording(resumeDetection: false);
+        if (_isVideoRecording) {
+          // Do not claim a failed segment can be resumed as a valid MP4.
+          _resumeVideoAfterLifecycle = false;
+          _isVideoRecording = false;
+          if (mounted) {
+            setState(() => _videoMessage =
+                'Video finalization failed; this segment may be incomplete.');
+          }
+        }
+      }
+      final controller = _cameraController;
+      await _stopPersonDetectionStream(controller: controller);
+      ++_cameraGeneration;
+      _cameraController = null;
+      if (controller != null) {
+        await controller.dispose();
+      }
+      if (mounted) {
+        setState(() {
+          _cameraState = const CameraSessionState.idle();
+          _trackedPeople = const [];
+          _detectionImageSize = null;
+        });
+      }
+    } finally {
+      _isSuspending = false;
+      if (_resumeRequested && mounted) {
+        _resumeRequested = false;
+        unawaited(_resumeAfterLifecycle());
+      }
     }
-    final controller = _cameraController;
-    await _stopPersonDetectionStream(controller: controller);
-    ++_cameraGeneration;
-    _cameraController = null;
-    if (controller != null) {
-      await controller.dispose();
+  }
+
+  Future<void> _resumeAfterLifecycle() async {
+    if (!mounted || _resumeInProgress) return;
+    if (_isSuspending) {
+      _resumeRequested = true;
+      return;
     }
-    if (mounted) {
-      setState(() {
-        _cameraState = const CameraSessionState.idle();
-        _trackedPeople = const [];
-        _detectionImageSize = null;
-      });
+    _resumeInProgress = true;
+    try {
+      if (_cameraController == null) {
+        await _initializeCamera();
+      }
+      if (!mounted || !_cameraState.isReady) return;
+      if (_resumeVideoAfterLifecycle && _mode == CameraMode.record) {
+        _resumeVideoAfterLifecycle = false;
+        await _startVideoRecording();
+      } else {
+        _resumeVideoAfterLifecycle = false;
+      }
+    } finally {
+      _resumeInProgress = false;
     }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      if (_cameraController == null) {
-        unawaited(_initializeCamera());
-      }
+      unawaited(_resumeAfterLifecycle());
     } else if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
@@ -382,11 +462,14 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   }
 
   Future<void> _startVideoRecording() async {
+    if (_mode != CameraMode.record || _isRecording || _isBusy || _isSuspending) return;
     final controller = _cameraController;
     if (_isVideoBusy || _isVideoRecording || controller == null ||
         !controller.value.isInitialized || controller.value.isRecordingVideo) {
       return;
     }
+    final operation = Completer<void>();
+    _videoOperation = operation.future;
     setState(() {
       _isVideoBusy = true;
       _videoMessage = null;
@@ -414,17 +497,23 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     } finally {
       if (mounted) {
         setState(() => _isVideoBusy = false);
-        if (!_isVideoRecording) unawaited(_startPersonDetectionStream());
+        if (!_isVideoRecording && !_isSuspending) unawaited(_startPersonDetectionStream());
       }
+      operation.complete();
+      if (identical(_videoOperation, operation.future)) _videoOperation = null;
     }
   }
 
   Future<void> _stopVideoRecording({bool resumeDetection = true}) async {
     final controller = _cameraController;
     if (_isVideoBusy || !_isVideoRecording || controller == null) return;
+    final operation = Completer<void>();
+    _videoOperation = operation.future;
     setState(() => _isVideoBusy = true);
     try {
       final temporaryFile = await controller.stopVideoRecording();
+      // The camera has stopped recording even if later file persistence fails.
+      if (mounted) setState(() => _isVideoRecording = false);
       await _stopPersonDetectionStream(controller: controller);
       final directory = await getApplicationDocumentsDirectory();
       final videoDirectory = Directory('${directory.path}/recordings/videos');
@@ -449,21 +538,26 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       if (mounted) {
         setState(() {
           _isVideoBusy = false;
-          _isVideoRecording = false;
         });
-        if (resumeDetection) unawaited(_startPersonDetectionStream());
+        if (resumeDetection && !_isSuspending && !_isVideoRecording) {
+          unawaited(_startPersonDetectionStream());
+        }
       }
+      operation.complete();
+      if (identical(_videoOperation, operation.future)) _videoOperation = null;
     }
   }
 
   Future<void> _switchCamera() async {
-    if (_cameras.length < 2 || !_cameraState.isReady || _isVideoRecording) return;
+    if (_cameras.length < 2 || !_cameraState.isReady || _isVideoRecording || _isVideoBusy || _videoOperation != null) return;
     final nextIndex = (_activeCameraIndex + 1) % _cameras.length;
     await _initializeCamera(requestedIndex: nextIndex);
   }
 
   Future<void> _startRecording() async {
-    if (_isBusy || _isRecording) return;
+    if (_mode != CameraMode.live || _isVideoRecording || _isVideoBusy || _isBusy || _isRecording || _isSuspending) return;
+    final operation = Completer<void>();
+    _audioOperation = operation.future;
     setState(() {
       _isBusy = true;
       _message = null;
@@ -497,11 +591,15 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       setState(() => _message = 'Could not start recording: $error');
     } finally {
       if (mounted) setState(() => _isBusy = false);
+      operation.complete();
+      if (identical(_audioOperation, operation.future)) _audioOperation = null;
     }
   }
 
   Future<void> _stopRecording() async {
     if (_isBusy || !_isRecording) return;
+    final operation = Completer<void>();
+    _audioOperation = operation.future;
     setState(() => _isBusy = true);
     try {
       final path = await _recorder.stop();
@@ -518,6 +616,8 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       setState(() => _message = 'Could not stop recording: $error');
     } finally {
       if (mounted) setState(() => _isBusy = false);
+      operation.complete();
+      if (identical(_audioOperation, operation.future)) _audioOperation = null;
     }
   }
 
@@ -691,9 +791,34 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
+                child: Row(
+                  children: [
+                    const Text('MODE'),
+                    const SizedBox(width: 12),
+                    ChoiceChip(
+                      label: const Text('LIVE'),
+                      selected: _mode == CameraMode.live,
+                      onSelected: _modeLocked
+                          ? null
+                          : (_) => setState(() => _mode = CameraMode.live),
+                    ),
+                    const SizedBox(width: 8),
+                    ChoiceChip(
+                      label: const Text('RECORD'),
+                      selected: _mode == CameraMode.record,
+                      onSelected: _modeLocked
+                          ? null
+                          : (_) => setState(() => _mode = CameraMode.record),
+                    ),
+                  ],
+                ),
+              ),
+              if (_mode == CameraMode.record)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -741,9 +866,10 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                   ),
                 ),
               ),
-              Flexible(
-                flex: 4,
-                child: SingleChildScrollView(
+              if (_mode == CameraMode.live)
+                Flexible(
+                  flex: 4,
+                  child: SingleChildScrollView(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
                   child: Card(
                     child: Padding(

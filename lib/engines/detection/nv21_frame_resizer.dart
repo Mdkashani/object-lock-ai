@@ -40,11 +40,11 @@ class Nv21FrameResizer {
     final outputWidth = math.max(
       2,
       ((width * cappedScale).round() ~/ 2) * 2,
-    );
+    ).toInt();
     final outputHeight = math.max(
       2,
       ((height * cappedScale).round() ~/ 2) * 2,
-    );
+    ).toInt();
 
     if (outputWidth == width && outputHeight == height) {
       return UprightNv21Frame(bytes: bytes, width: width, height: height);
@@ -55,12 +55,12 @@ class Nv21FrameResizer {
       final sourceY = math.min(
         height - 1,
         (y * height / outputHeight).floor(),
-      );
+      ).toInt();
       for (var x = 0; x < outputWidth; x++) {
         final sourceX = math.min(
           width - 1,
           (x * width / outputWidth).floor(),
-        );
+        ).toInt();
         output[y * outputWidth + x] = bytes[sourceY * width + sourceX];
       }
     }
@@ -75,12 +75,12 @@ class Nv21FrameResizer {
       final sourceY = math.min(
         sourceChromaHeight - 1,
         (y * sourceChromaHeight / outputChromaHeight).floor(),
-      );
+      ).toInt();
       for (var x = 0; x < outputChromaWidth; x++) {
         final sourceX = math.min(
           sourceChromaWidth - 1,
           (x * sourceChromaWidth / outputChromaWidth).floor(),
-        );
+        ).toInt();
         final sourceIndex =
             sourceChromaStart + (sourceY * sourceChromaWidth + sourceX) * 2;
         final outputIndex =

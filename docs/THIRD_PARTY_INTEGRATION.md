@@ -127,6 +127,22 @@ The luma motion analyzer runs on the Y plane with median brightness-offset compe
 - Regression tests for tracking, low-confidence recovery, no low-confidence track creation, high-confidence priority, and frame-gate behavior.
 - Model download is checksum-verified by the upstream package CLI during CI; Apache-2.0 and model NOTICE are retained.
 
+## Mobile integration updates
+
+- Manual target selection uses a cover-fit-aware hit test that shares the preview overlay transform, including front-camera mirroring. The selected temporary Track ID is highlighted; it is not an identity claim.
+- Video export uses the `gal` Flutter package to publish the finalized MP4 to the Android Gallery album `Object Lock AI`, while retaining the app-private copy. The UI distinguishes local-save success from gallery-export failure.
+- Recording diagnostics count callback frames received, inference frames completed, and inference errors. These counters are intended to establish whether a physical device delivers frames through `startVideoRecording(onAvailable:)`; they do not themselves prove callback reliability.
+- One video-record action starts silent MP4 capture and, when enabled and permitted, a separate AAC-LC M4A microphone capture. Both files use the same session ID; a JSON sidecar records start/stop timestamps and measured start offset. The share sheet supports video-only, audio-only, or both files. This is not sample-accurate synchronization until verified on target devices.
+
+## Generic object lock
+
+- EfficientDet-Lite0 is configured for its COCO object categories rather than a person-only allowlist. Same-category overlapping detections are reduced with non-maximum suppression before tracking.
+- Detected objects retain their category label and are associated only with tracks of the same category. Track boxes use temporal interpolation to reduce frame-to-frame jitter.
+- A tap on a detected object initializes a visual template from that object's region. A tap outside detections initializes a small image-region template, so selection is not gated on semantic recognition.
+- The visual ROI tracker searches the raw camera luma plane near the last position and maps the resulting rectangle back into the upright preview coordinate space.
+- The selected target is rendered as one distinct lock overlay; its regular detector outline is hidden to avoid drawing two boxes around the same selection.
+- The template tracker is a lightweight appearance-matching fallback. It is not license-plate OCR, does not identify object meaning, and cannot promise recovery after long occlusion, abrupt scale changes, or a similar-looking object entering the search area. Physical-device tuning is still required.
+
 ## Explicitly not implemented or claimed
 
 - Full ByteTrack implementation, Kalman filtering, or appearance embeddings.
@@ -136,6 +152,7 @@ The luma motion analyzer runs on the Y plane with median brightness-offset compe
 - Entry/exit zone events, attendance, or payroll integration.
 - Work-activity classification or employee performance scoring.
 - Physical-device callback delivery during MP4 recording, inference speed, motion sensitivity, false-positive rate, battery, thermal, and long-duration stability validation.
+- Physical-device verification of microphone/camera concurrency, M4A validity, audio/video drift, permission denial behavior, lifecycle interruption, and multi-file sharing. A muxed single-file audio+video export is not implemented yet.
 - iPhone, desktop, IP camera, DVR/NVR, or CCTV vendor integration.
 
 ## Verification boundary

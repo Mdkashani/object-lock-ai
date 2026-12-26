@@ -1,0 +1,79 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:object_lock_ai/features/recordings/recording_archive_repository.dart';
+
+void main() {
+  group('RecordingArchiveRepository', () {
+    late Directory root;
+
+    setUp(() async {
+      root = await Directory.systemTemp.createTemp('object-lock-archive-');
+    });
+
+    tearDown(() async {
+      if (await root.exists()) await root.delete(recursive: true);
+    });
+
+    test('lists paired video and audio from one recording sidecar', () async {
+      final videos = Directory('${root.path}/videos');
+      final audios = Directory('${root.path}/audio');
+      await videos.create();
+      await audios.create();
+      final video = File('${videos.path}/clip-1.mp4');
+      final audio = File('${audios.path}/clip-1.m4a');
+      await video.writeAsBytes([1, 2, 3]);
+      await audio.writeAsBytes([4, 5, 6]);
+      await File('${root.path}/clip-1.json').writeAsString(jsonEncode({
+        'recordingId': 'clip-1',
+        'videoFile': video.path,
+        'audioFile': audio.path,
+        'videoStartedAt': '2026-12-15T08:00:00.000Z',
+      }));
+
+      final entries = await const RecordingArchiveRepository().list(root.path);
+
+      expect(entries, hasLength(1));
+      expect(entries.single.id, 'clip-1');
+      expect(entries.single.videoExists, isTrue);
+      expect(entries.single.audioExists, isTrue);
+      expect(entries.single.canMux, isTrue);
+    });
+
+    test('keeps video-only recording visible and marks it non-muxable', () async {
+      final videos = Directory('${root.path}/videos');
+      await videos.create();
+      final video = File('${videos.path}/clip-2.mp4');
+      await video.writeAsBytes([1, 2, 3]);
+      await File('${root.path}/clip-2.json').writeAsString(jsonEncode({
+        'recordingId': 'clip-2',
+        'videoFile': video.path,
+        'audioFile': null,
+      }));
+
+      final entries = await const RecordingArchiveRepository().list(root.path);
+
+      expect(entries, hasLength(1));
+      expect(entries.single.videoExists, isTrue);
+      expect(entries.single.audioExists, isFalse);
+      expect(entries.single.canMux, isFalse);
+    });
+
+    test('ignores sidecars when all referenced media files are missing', () async {
+      await File('${root.path}/orphan.json').writeAsString(jsonEncode({
+        'recordingId': 'orphan',
+      }));
+
+      final entries = await const RecordingArchiveRepository().list(root.path);
+
+      expect(entries, isEmpty);
+    });
+
+    test('returns an empty archive when the root directory is absent', () async {
+      final missing = Directory('${root.path}/missing');
+
+      expect(await const RecordingArchiveRepository().list(missing.path), isEmpty);
+    });
+  });
+}

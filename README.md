@@ -5,14 +5,17 @@ Android-first, offline-first camera analysis application. The current developmen
 ## Current implementation
 
 - Flutter Android application with live camera preview, back-camera preference, and front/back switching when available.
-- On-device EfficientDet-Lite0 person detection from the live YUV420 camera stream.
+- On-device EfficientDet-Lite0 object detection across the 80 COCO classes from the live YUV420 camera stream.
 - Detector runs through the object_detection package's background isolate; camera-frame conversion, orientation compensation, and downscaling are performed off the UI thread.
 - Live bounding-box overlay uses the detector's post-rotation coordinate space and cover-fit mapping, including front-camera mirroring.
+- Tap-to-select detected objects using the same cover-fit and front-camera mirror transform as the overlay; when a tap misses a model detection, a detector-independent visual ROI tracker locks the tapped image region.
+- Video recordings are copied to app-private storage and exported to the Android Gallery in the `Object Lock AI` album. The UI reports gallery-export failures separately from local-save success.
+- During video recording, the app displays received, analyzed, and failed frame counts to diagnose device-specific `onAvailable` callback behavior.
 - Frame processing is bounded to one in-flight frame with a minimum 150 ms interval.
-- Project-owned multi-person tracker with high-confidence association first and low-confidence recovery second.
+- Project-owned multi-object tracker with category-aware association, high-confidence matching first, low-confidence recovery second, duplicate-box suppression, and temporal box smoothing.
 - Low-confidence detections can recover an existing track but cannot create a new track.
 - Temporary per-session Track IDs, one-to-one assignment, short missing-frame retention, stale-track expiry, and monotonic timestamp validation.
-- Silent MP4 video recording with the camera's `startVideoRecording(onAvailable:)` callback delivering frames during recording. EfficientDet-Lite0 person detection and luma motion analysis continue while the MP4 is being written.
+- Silent MP4 video recording with the camera's `startVideoRecording(onAvailable:)` callback delivering frames during recording. When enabled, a separate AAC-LC M4A microphone track starts from the same record action; camera video remains silent and EfficientDet-Lite0 detection plus luma motion analysis continue while both files are written.
 - Motion analysis samples the Y/luma plane, compensates for uniform brightness shifts, and distinguishes localized motion from broad scene changes. Frame inference is limited to one in-flight frame with a 150 ms minimum interval; motion status UI updates are throttled.
 - Manual microphone recording is a separate, explicit opt-in feature, OFF by default, stored locally, and not synchronized with video.
 - Camera lifecycle states cover initialization, permission denial, unavailable hardware, retry, pause, and resume.
@@ -66,8 +69,8 @@ See docs/THIRD_PARTY_INTEGRATION.md for repository review, licensing decisions, 
 - The active state is visibly indicated and can be stopped explicitly.
 - During recording, camera frames are delivered through the official `startVideoRecording(onAvailable:)` callback for motion and person analysis; the separate `startImageStream` is not started concurrently.
 - Motion percentages and broad-scene-change indicators describe visual changes only; they do not prove that a person is working.
-- Videos remain in the app's private local documents directory; this prototype does not upload them.
-- Microphone recording is separate, OFF by default, requires explicit user action and Android permission, and is not synchronized to video.
+- Silent MP4 and separate M4A files remain in the app's private recordings directory; the MP4 is also exported to the public Gallery album `Object Lock AI`. The share sheet can send either file independently or both together. No media is uploaded by the app.
+- Automatic separate microphone recording is ON by default and can be disabled in camera settings. The app requests microphone permission before recording; denial or recorder failure does not block silent video. Video and M4A audio share a recording ID, and a JSON sidecar stores their start/stop timestamps and measured start offset. The share sheet supports video-only, audio-only, or both files.
 - Workplace deployment must use clear notice, documented authorization, access controls, retention limits, and applicable law.
 - Automated performance indicators must not independently trigger wage deductions or employment decisions; manager review and an opportunity to correct inaccurate records are required.
 

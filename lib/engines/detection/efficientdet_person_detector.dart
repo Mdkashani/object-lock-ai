@@ -7,7 +7,7 @@ import '../../engines/tracking/multi_person_tracker.dart';
 
 /// Project-owned boundary around the EfficientDet-Lite0 implementation.
 ///
-/// Only person detections cross this boundary; the tracker and UI remain
+/// COCO object detections cross this boundary; the tracker and UI remain
 /// independent of the third-party detector's concrete result types.
 class EfficientDetPersonDetector {
   late final AsyncResource<ObjectDetector> _resource =
@@ -31,7 +31,7 @@ class EfficientDetPersonDetector {
   }) async {
     final detector = _resource.value;
     if (detector == null || !detector.isReady) {
-      throw StateError('Person detector is not initialized.');
+      throw StateError('Object detector is not initialized.');
     }
 
     final objects = await detector.detectFromCameraImage(
@@ -41,11 +41,10 @@ class EfficientDetPersonDetector {
       options: const ObjectDetectorOptions(
         scoreThreshold: 0.1,
         maxResults: 30,
-        categoryAllowlist: ['person'],
       ),
     );
 
-    return objects.map((object) {
+    final detections = objects.map((object) {
       final size = object.originalSize;
       final box = object.boundingBox;
       return PersonDetection(
@@ -56,8 +55,34 @@ class EfficientDetPersonDetector {
           box.bottomRight.y / size.height,
         ),
         confidence: object.score,
+        label: object.categoryName,
       );
-    }).toList(growable: false);
+    }).toList()
+      ..sort((a, b) => b.confidence.compareTo(a.confidence));
+
+    // Some model outputs overlap for the same person. Keep the strongest
+    // detection instead of painting several boxes over one body.
+    final filtered = <PersonDetection>[];
+    for (final candidate in detections) {
+      if (filtered.every(
+        (accepted) => accepted.label != candidate.label ||
+            _intersectionOverUnion(candidate.box, accepted.box) < 0.55,
+      )) {
+        filtered.add(candidate);
+      }
+    }
+    return filtered;
+  }
+
+  double _intersectionOverUnion(NormalizedRect a, NormalizedRect b) {
+    final left = a.left > b.left ? a.left : b.left;
+    final top = a.top > b.top ? a.top : b.top;
+    final right = a.right < b.right ? a.right : b.right;
+    final bottom = a.bottom < b.bottom ? a.bottom : b.bottom;
+    if (right <= left || bottom <= top) return 0;
+    final intersection = (right - left) * (bottom - top);
+    final union = a.width * a.height + b.width * b.height - intersection;
+    return union <= 0 ? 0 : intersection / union;
   }
 
   Future<void> dispose() => _resource.dispose();

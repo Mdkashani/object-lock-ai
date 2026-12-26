@@ -41,11 +41,21 @@ jobs:
         run: flutter analyze
       - name: Unit tests
         run: flutter test --reporter expanded
-      - name: Build release APK
-        run: flutter build apk --release
-      - name: Upload APK
+      - name: Build universal release APK
+        run: |
+          flutter build apk --release
+          cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/app-universal-release.apk
+      - name: Build split-per-ABI release APKs
+        run: flutter build apk --release --split-per-abi
+      - name: Verify APK outputs
+        run: |
+          test -s build/app/outputs/flutter-apk/app-universal-release.apk
+          test -s build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
+          test -s build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          test -s build/app/outputs/flutter-apk/app-x86_64-release.apk
+      - name: Upload universal and ABI APKs
         uses: actions/upload-artifact@v4
         with:
-          name: object-lock-ai-release-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          name: object-lock-ai-release-apks
+          path: build/app/outputs/flutter-apk/*.apk
           if-no-files-found: error

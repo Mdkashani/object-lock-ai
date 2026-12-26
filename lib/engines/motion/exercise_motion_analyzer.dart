@@ -2,12 +2,25 @@ import 'dart:math' as math;
 
 /// Minimal pose landmark contract independent of a particular pose backend.
 enum PoseJoint {
+  // Side-neutral aliases are retained for exercise-profile compatibility.
   shoulder,
   elbow,
   wrist,
   hip,
   knee,
   ankle,
+  leftShoulder,
+  leftElbow,
+  leftWrist,
+  leftHip,
+  leftKnee,
+  leftAnkle,
+  rightShoulder,
+  rightElbow,
+  rightWrist,
+  rightHip,
+  rightKnee,
+  rightAnkle,
 }
 
 class PoseLandmark {

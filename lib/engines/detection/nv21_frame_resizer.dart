@@ -13,7 +13,7 @@ class Nv21FrameResizer {
     required int height,
     int minimumWidth = 480,
     int minimumHeight = 360,
-    int maximumDimension = 1280,
+    int maximumDimension = 1920,
   }) {
     if (width <= 0 ||
         height <= 0 ||

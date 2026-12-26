@@ -65,7 +65,7 @@ jobs:
           key: ${{ runner.os }}-verified-models-${{ hashFiles('pubspec.yaml') }}
 
       - name: Bundle EfficientDet-Lite0 model
-        run: dart run object_detection:download_models --models efficientdet_lite0.tflite --no-pubspec
+        run: dart run object_detection:download_models --models efficientdet_lite0.tflite --host https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float32/1 --no-pubspec
 
       - name: Bundle face detection, landmark, and embedding models
         run: dart run face_detection_tflite:download_models --models face_detection_back.tflite,face_landmark.tflite,intel0095_float32.tflite --no-pubspec

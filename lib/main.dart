@@ -2394,6 +2394,17 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(fontSize: 10, color: Color(0xFFE5B982)),
                                   ),
+                                  ..._poseTrackStore.states.entries.take(5).map((entry) {
+                                    final metrics = entry.value.motion;
+                                    if (metrics == null) return const SizedBox.shrink();
+                                    final velocity = metrics.maximumAngularVelocityDegreesPerSecond;
+                                    return Text(
+                                      'شخص ${entry.key} • زانو ${_formatPoseAngle(metrics.leftKneeAngleDegrees)}/${_formatPoseAngle(metrics.rightKneeAngleDegrees)} • آرنج ${_formatPoseAngle(metrics.leftElbowAngleDegrees)}/${_formatPoseAngle(metrics.rightElbowAngleDegrees)} • ${metrics.isMoving ? 'درحال حرکت' : 'کم‌حرکت'} ${velocity?.round() ?? '—'}°/ث',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontSize: 9, color: Colors.white70),
+                                    );
+                                  }),
                                   if (_isVideoRecording)
                                     Text(
                                       _frameDiagnosticsMessage,

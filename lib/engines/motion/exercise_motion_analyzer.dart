@@ -271,6 +271,10 @@ class ExerciseMotionAnalyzer {
 
   void resetTrack(int trackId) => _states.remove(trackId);
 
+  void retainOnly(Set<int> trackIds) {
+    _states.removeWhere((trackId, _) => !trackIds.contains(trackId));
+  }
+
   void reset() => _states.clear();
 }
 

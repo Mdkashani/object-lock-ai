@@ -1092,8 +1092,10 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         final current = _trackedPeople.where((p) => p.trackId == targetId);
         final currentTarget = current.isEmpty ? null : current.first;
         final frameIsFresh = !_trackingFrameStale &&
-            (!fromVideoRecording ||
-                _frameClock.elapsedMilliseconds - timestampMs < 1500);
+            isPoseFrameFresh(
+              nowMs: _frameClock.elapsedMilliseconds,
+              frameTimestampMs: timestampMs,
+            );
         if (!stillSelected ||
             currentTarget == null ||
             !frameIsFresh ||

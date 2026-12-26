@@ -166,7 +166,15 @@ class PoseDetectionEngine {
     );
     final chosen = localScore >= rightScore ? local : rightSide;
     final mapped = <motion.PoseJoint, motion.PoseLandmark>{
+      // Preserve side-neutral keys for the existing exercise analyzer.
       for (final entry in chosen.entries)
+        entry.key: motion.PoseLandmark(
+          x: crop.fullFrameX(entry.value.x * crop.width),
+          y: crop.fullFrameY(entry.value.y * crop.height),
+          confidence: entry.value.confidence,
+        ),
+      // Also retain both anatomical sides for the general-purpose skeleton.
+      for (final entry in _bilateral(raw, crop.width, crop.height).entries)
         entry.key: motion.PoseLandmark(
           x: crop.fullFrameX(entry.value.x * crop.width),
           y: crop.fullFrameY(entry.value.y * crop.height),
@@ -190,6 +198,38 @@ class PoseDetectionEngine {
       landmarks: mapped,
       bounds: NormalizedRect.fromLTRB(left, top, right, bottom),
     );
+  }
+
+  Map<motion.PoseJoint, motion.PoseLandmark> _bilateral(
+    Map<mlkit.PoseLandmarkType, mlkit.PoseLandmark> raw,
+    int width,
+    int height,
+  ) {
+    final result = <motion.PoseJoint, motion.PoseLandmark>{};
+    const pairs = <(motion.PoseJoint, mlkit.PoseLandmarkType)>[
+      (motion.PoseJoint.leftShoulder, mlkit.PoseLandmarkType.leftShoulder),
+      (motion.PoseJoint.leftElbow, mlkit.PoseLandmarkType.leftElbow),
+      (motion.PoseJoint.leftWrist, mlkit.PoseLandmarkType.leftWrist),
+      (motion.PoseJoint.leftHip, mlkit.PoseLandmarkType.leftHip),
+      (motion.PoseJoint.leftKnee, mlkit.PoseLandmarkType.leftKnee),
+      (motion.PoseJoint.leftAnkle, mlkit.PoseLandmarkType.leftAnkle),
+      (motion.PoseJoint.rightShoulder, mlkit.PoseLandmarkType.rightShoulder),
+      (motion.PoseJoint.rightElbow, mlkit.PoseLandmarkType.rightElbow),
+      (motion.PoseJoint.rightWrist, mlkit.PoseLandmarkType.rightWrist),
+      (motion.PoseJoint.rightHip, mlkit.PoseLandmarkType.rightHip),
+      (motion.PoseJoint.rightKnee, mlkit.PoseLandmarkType.rightKnee),
+      (motion.PoseJoint.rightAnkle, mlkit.PoseLandmarkType.rightAnkle),
+    ];
+    for (final pair in pairs) {
+      final point = raw[pair.$2];
+      if (point == null || point.likelihood < 0.2) continue;
+      result[pair.$1] = motion.PoseLandmark(
+        x: point.x / width,
+        y: point.y / height,
+        confidence: point.likelihood,
+      );
+    }
+    return result;
   }
 
   Map<motion.PoseJoint, motion.PoseLandmark> _side(

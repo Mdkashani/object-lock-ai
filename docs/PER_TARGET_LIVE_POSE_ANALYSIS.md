@@ -11,13 +11,13 @@ Pose inference is a Tracking capability and is not gated by Coach mode.
 5. The packed frame is rotated into the upright detector coordinate space before cropping. This keeps ROI coordinates consistent for 0°, 90°, 180°, and 270° camera orientations.
 6. Each person's ROI is cropped independently, resized while preserving aspect ratio to meet ML Kit's recommended 480×360 minimum input floor (with a bounded maximum dimension), and passed to ML Kit in single-image mode. Single-image mode is intentional: a shared stream-mode detector would carry person-tracking state from one person's crop into the next person's crop.
 7. Crop-local landmarks and pose bounds are mapped back to normalized full-frame coordinates and stored under the originating track ID.
-8. The overlay paints each selected track's bilateral major-joint skeleton independently. It includes left/right shoulders, elbows, wrists, hips, knees, and ankles (12 major joints), not every one of ML Kit's 33 landmarks.
+8. The overlay paints all 33 ML Kit landmarks independently for each selected track: face, shoulders, elbows, wrists, hands, hips, knees, ankles, heels, and foot indices. Crop-local x/y coordinates are mapped to normalized full-frame coordinates before storage and painting.
 9. A 250 ms expiry timer clears stale track poses independently after 1.5 seconds, even if camera inference stops producing successful detections.
 
 ## Coach behavior
 
 - General pose inference runs with Coach disabled.
-- General joint-angle and angular-velocity metrics run independently for every selected person.
+- General joint-angle and angular-velocity metrics run independently for every selected person: left/right knee, elbow, and shoulder angles, plus maximum angular velocity. A 25°/s threshold is a heuristic movement indicator, not a calibrated measurement.
 - Coach exercise repetition analysis is optional and consumes the active person's pose.
 - Coach mode does not own, start, or gate the underlying pose inference pipeline.
 - Non-person targets never enter the pose scheduler. Their generic object tracking and motion behavior remains separate.
@@ -27,6 +27,7 @@ Pose inference is a Tracking capability and is not gated by Coach mode.
 - Pose inference calls are sequential, not concurrent.
 - The active selected person is first; remaining people rotate fairly.
 - At most three person ROIs are processed in one scheduler cycle.
+- The UI limits simultaneous selected targets to six so the round-robin scheduler has a bounded workload.
 - The frame gate spaces scheduler cycles by at least 250 ms.
 - The same pipeline is used for LIVE preview and the camera recording callback.
 - The NV21 conversion/rotation result is cached for all ROI crops from the same camera frame.

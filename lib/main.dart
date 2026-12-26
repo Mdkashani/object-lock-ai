@@ -1106,6 +1106,12 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
           continue;
         }
 
+        if (observation.landmarks.isEmpty) {
+          _poseTrackStore.remove(targetId);
+          _poseMotionAnalyzer.remove(targetId);
+          failed++;
+          continue;
+        }
         final uprightAspectRatio = rotation == 90 || rotation == 270
             ? image.height / image.width
             : image.width / image.height;
@@ -1165,6 +1171,9 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       null => 0,
     };
   }
+
+  String _formatPoseAngle(double? angle) =>
+      angle == null ? '—' : angle.round().toString() + '°';
 
   double _intersectionOverUnion(NormalizedRect a, NormalizedRect b) {
     final left = a.left > b.left ? a.left : b.left;

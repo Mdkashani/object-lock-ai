@@ -101,6 +101,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   final MotionAnalyzer _motionAnalyzer = MotionAnalyzer();
   final PoseDetectionEngine _poseDetectionEngine = PoseDetectionEngine();
   final PoseTrackStore _poseTrackStore = PoseTrackStore();
+  Timer? _poseExpiryTimer;
   final PoseTargetScheduler _poseTargetScheduler = PoseTargetScheduler();
   static const int _maxPoseTargetsPerFrame = 3;
   ExerciseProfile _exerciseProfile = ExerciseProfile.squat;
@@ -170,6 +171,15 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _poseExpiryTimer = Timer.periodic(
+      const Duration(milliseconds: 250),
+      (_) {
+        final expired = _poseTrackStore.expireStale(
+          nowMs: _frameClock.elapsedMilliseconds,
+        );
+        if (expired.isNotEmpty && mounted) setState(() {});
+      },
+    );
     unawaited(_initializeApp());
   }
 
@@ -1957,6 +1967,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _focusIndicatorTimer?.cancel();
+    _poseExpiryTimer?.cancel();
     ++_cameraGeneration;
     final controller = _cameraController;
     _cameraController = null;

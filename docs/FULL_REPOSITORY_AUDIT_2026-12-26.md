@@ -51,7 +51,7 @@ This audit found and corrected several cross-module issues rather than adding ne
 - ROI cropping, NV21 rotation, input resizing, coordinate mapping, per-track storage, fair scheduling, and stale expiry are covered by pure Dart tests.
 - The overlay renders 12 major bilateral joints. It does not currently render every ML Kit landmark.
 - Camera-motion vectors are now transformed to upright coordinates before tracker compensation.
-- The app still needs physical validation for multi-person pose association and acceptable inference performance.
+- The app still needs physical validation for multi-person pose association and acceptable inference performance. Upscaling an ROI to the API's input floor does not restore source detail; small/distant subjects can remain below the model's recommended pixel coverage.
 
 ### Face and mask
 

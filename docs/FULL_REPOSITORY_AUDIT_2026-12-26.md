@@ -49,7 +49,7 @@ This audit found and corrected several cross-module issues rather than adding ne
 
 - Pose is independent of Coach mode and is scheduled only for selected person tracks.
 - ROI cropping, NV21 rotation, input resizing, coordinate mapping, per-track storage, fair scheduling, and stale expiry are covered by pure Dart tests.
-- The overlay renders 12 major bilateral joints. It does not currently render every ML Kit landmark.
+- The overlay renders 12 major bilateral joints and per-track left/right knee, elbow, and shoulder angles plus a heuristic maximum angular-velocity signal. It does not render every ML Kit landmark or provide calibrated biomechanics, gait classification, or 3D motion.
 - Camera-motion vectors are now transformed to upright coordinates before tracker compensation.
 - The app still needs physical validation for multi-person pose association and acceptable inference performance. Upscaling an ROI to the API's input floor does not restore source detail; small/distant subjects can remain below the model's recommended pixel coverage.
 
@@ -82,7 +82,7 @@ This audit found and corrected several cross-module issues rather than adding ne
 1. **Physical Galaxy A16 validation:** install the latest exact-head ARM64 APK; test two or more selected people in LIVE and RECORD; test all four orientations and front/back cameras; confirm focus switching, track separation, stale clearing, and no frozen skeletons.
 2. **Performance:** measure detector/pose/face/mask latency, processed FPS, dropped frames, RAM, battery, and thermal throttling with one, two, and three selected people.
 3. **Tracking identity limits:** evaluate crossing people, partial occlusion, long occlusion, and similar clothing. Current IoU association can switch temporary track IDs.
-4. **Pose scope:** only 12 major joints are drawn; full 33-landmark rendering and more advanced movement analysis are not implemented.
+4. **Pose scope:** only 12 major joints are drawn; full 33-landmark rendering, gait classification, and calibrated/3D movement analysis are not implemented.
 5. **Face identity:** calibrate false-accept/false-reject behavior with consented data; masked-face identity is not validated. Keep candidate labels explicitly unverified.
 6. **Mask classifier:** evaluate false-positive/false-negative rates on representative consented samples and resolve third-party training-data provenance.
 7. **Recording data protection:** recordings remain in app-private storage but are not encrypted as a media vault. Define an at-rest encryption and retention policy before storing sensitive footage long-term; deletion is not guaranteed secure erasure on flash storage.

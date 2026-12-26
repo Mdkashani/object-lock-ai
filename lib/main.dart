@@ -2404,7 +2404,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(fontSize: 10, color: Color(0xFFE5B982)),
                                   ),
-                                  ..._poseTrackStore.states.entries.take(5).map((entry) {
+                                  ..._poseTrackStore.states.entries.take(MultiTargetSelection.maximumSelectedTracks).map((entry) {
                                     final metrics = entry.value.motion;
                                     if (metrics == null) return const SizedBox.shrink();
                                     final velocity = metrics.maximumAngularVelocityDegreesPerSecond;

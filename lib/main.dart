@@ -1055,7 +1055,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
       return;
     }
 
-    final rotation = _poseRotationDegrees(controller);
+    final rotation = _poseRotationDegrees(image, controller);
     final activeId = _multiTargetSelection.activeTrackId;
     var analyzed = 0;
     var failed = 0;
@@ -1139,19 +1139,16 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     });
   }
 
-  int _poseRotationDegrees(CameraController controller) {
-    final compensation = switch (controller.value.deviceOrientation) {
-      DeviceOrientation.portraitUp => 0,
-      DeviceOrientation.landscapeLeft => 90,
-      DeviceOrientation.portraitDown => 180,
-      DeviceOrientation.landscapeRight => 270,
+  int _poseRotationDegrees(
+    CameraImage frame,
+    CameraController controller,
+  ) {
+    return switch (_frameRotation(frame, controller)) {
+      CameraFrameRotation.cw90 => 90,
+      CameraFrameRotation.cw180 => 180,
+      CameraFrameRotation.cw270 => 270,
+      null => 0,
     };
-    final sensor = controller.description.sensorOrientation;
-    final isFront =
-        controller.description.lensDirection == CameraLensDirection.front;
-    return isFront
-        ? (sensor + compensation) % 360
-        : (sensor - compensation + 360) % 360;
   }
 
   double _intersectionOverUnion(NormalizedRect a, NormalizedRect b) {

@@ -7,11 +7,13 @@ class PoseTrackState {
     required this.trackId,
     required this.lastUpdatedAtMs,
     required Map<PoseJoint, PoseLandmark> landmarks,
+    this.motion,
   }) : landmarks = Map.unmodifiable(landmarks);
 
   final int trackId;
   final int lastUpdatedAtMs;
   final Map<PoseJoint, PoseLandmark> landmarks;
+  final PoseMotionMetrics? motion;
 }
 
 /// Holds independent pose overlays for selected person tracks.
@@ -58,10 +60,17 @@ class PoseTrackStore {
         throw ArgumentError('Pose landmarks must contain finite coordinates and confidence in [0, 1].');
       }
     }
+    if (motion != null &&
+        (motion.trackId != trackId || motion.timestampMs != timestampMs)) {
+      throw ArgumentError(
+        'Pose-motion metrics must match their track and frame timestamp.',
+      );
+    }
     _states[trackId] = PoseTrackState(
       trackId: trackId,
       lastUpdatedAtMs: timestampMs,
       landmarks: landmarks,
+      motion: motion,
     );
   }
 

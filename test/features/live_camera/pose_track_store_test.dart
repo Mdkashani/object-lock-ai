@@ -122,7 +122,7 @@ void main() {
           trackId: 1,
           timestampMs: 100,
           landmarks: {
-            PoseJoint.shoulder: PoseLandmark(
+            PoseJoint.shoulder: const PoseLandmark(
               x: double.nan,
               y: 0.2,
               confidence: 0.9,
@@ -136,7 +136,7 @@ void main() {
           trackId: 2,
           timestampMs: 100,
           landmarks: {
-            PoseJoint.shoulder: PoseLandmark(
+            PoseJoint.shoulder: const PoseLandmark(
               x: 0.2,
               y: 0.2,
               confidence: 1.2,

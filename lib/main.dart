@@ -952,16 +952,14 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
               'فریم دریافتی: $_videoFramesReceived • تحلیل‌شده: $_videoFramesProcessed • خطا: $_videoFrameErrors';
         }
       });
-      if (_sportsAnalysisEnabled) {
-        _schedulePoseAnalysis(
-          image,
-          controller,
-          generation,
-          tracked,
-          frameTimestamp,
-          fromVideoRecording: fromVideoRecording,
-        );
-      }
+      _schedulePoseAnalysis(
+        image,
+        controller,
+        generation,
+        tracked,
+        frameTimestamp,
+        fromVideoRecording: fromVideoRecording,
+      );
     } catch (error) {
       if (!mounted ||
           generation != _detectionGeneration ||
@@ -1014,99 +1012,105 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
     int timestampMs, {
     required bool fromVideoRecording,
   }) async {
-    final selectedId = _multiTargetSelection.activeTrackId;
-    TrackedPerson? selected;
-    for (final track in tracked) {
-      if (track.trackId == selectedId &&
-          track.detection.label.toLowerCase() == 'person') {
-        selected = track;
-        break;
-      }
-    }
-    if (selected == null) {
+    final selectedIds = _multiTargetSelection.selectedTrackIds;
+    final targets = tracked
+        .where((track) =>
+            selectedIds.contains(track.trackId) &&
+            track.detection.label.toLowerCase() == 'person')
+        .toList(growable: false);
+    if (targets.isEmpty) {
+      _poseTrackStore.retainOnly(const {});
       if (mounted) {
         setState(() {
           _poseLandmarks = const {};
-          _sportsMessage = 'برای تحلیل ورزشی، ابتدا یک شخص را انتخاب کنید.';
+          _sportsMessage = 'یک یا چند شخص را برای تحلیل حرکات انتخاب کنید.';
         });
       }
       return;
     }
-    final selectedTrackId = selected.trackId;
 
-    try {
-      final observation = await _poseDetectionEngine.detect(
-        image,
-        rotationDegrees: _poseRotationDegrees(controller),
-      );
+    final rotation = _poseRotationDegrees(controller);
+    final activeId = _multiTargetSelection.activeTrackId;
+    var analyzed = 0;
+    var failed = 0;
+    for (final target in targets) {
       if (!mounted ||
           generation != _detectionGeneration ||
           !identical(controller, _cameraController)) {
         return;
       }
-
-      TrackedPerson? currentSelected;
-      for (final track in _trackedPeople) {
-        if (track.trackId == selectedTrackId &&
-            track.detection.label.toLowerCase() == 'person') {
-          currentSelected = track;
-          break;
+      final targetId = target.trackId;
+      try {
+        // Each person gets a separate ROI inference. The returned coordinates
+        // are already mapped to the original frame and remain bound to targetId.
+        final observation = await _poseDetectionEngine.detectForRegion(
+          image,
+          rotationDegrees: rotation,
+          region: target.detection.box,
+        );
+        if (!mounted ||
+            generation != _detectionGeneration ||
+            !identical(controller, _cameraController)) {
+          return;
         }
-      }
-      final frameIsFresh = _sportsAnalysisEnabled &&
-          (!fromVideoRecording ||
-              (!_trackingFrameStale &&
-                  _frameClock.elapsedMilliseconds - timestampMs < 1500));
-      if (!shouldApplyPoseResult(
-        analyzedTrackId: selectedTrackId,
-        activeTrackId: _multiTargetSelection.activeTrackId,
-        currentTrackId: currentSelected?.trackId,
-        frameIsFresh: frameIsFresh,
-      )) {
-        setState(() {
-          _poseLandmarks = const {};
-          _sportsMessage =
-              'نتیجهٔ تحلیل قدیمی یا متعلق به سوژهٔ قبلی بود و نادیده گرفته شد.';
-        });
-        return;
-      }
-      if (currentSelected == null ||
-          observation == null ||
-          _intersectionOverUnion(observation.bounds, currentSelected.detection.box) < 0.12) {
-        _poseTrackStore.remove(selectedTrackId);
-        setState(() {
-          _poseLandmarks = const {};
-          _sportsMessage =
-              'بدن سوژهٔ انتخاب‌شده به‌طور مطمئن تطبیق نشد؛ تکرار جدید شمرده نشد.';
-        });
-        return;
-      }
+        final stillSelected =
+            _multiTargetSelection.selectedTrackIds.contains(targetId);
+        final current = _trackedPeople.where((p) => p.trackId == targetId);
+        final currentTarget = current.isEmpty ? null : current.first;
+        final frameIsFresh = !_trackingFrameStale &&
+            (!fromVideoRecording ||
+                _frameClock.elapsedMilliseconds - timestampMs < 1500);
+        if (!stillSelected ||
+            currentTarget == null ||
+            !frameIsFresh ||
+            observation == null ||
+            _intersectionOverUnion(
+                  observation.bounds,
+                  currentTarget.detection.box,
+                ) <
+                0.12) {
+          _poseTrackStore.remove(targetId);
+          failed++;
+          continue;
+        }
 
-      _poseTrackStore.update(
-        trackId: selectedTrackId,
-        timestampMs: timestampMs,
-        landmarks: observation.landmarks,
-      );
-      final result = _exerciseAnalyzer.analyze(
-        trackId: currentSelected.trackId,
-        timestampMs: timestampMs,
-        landmarks: observation.landmarks,
-        imageAspectRatio: image.width / image.height,
-      );
-      setState(() {
-        _poseLandmarks = observation.landmarks;
-        _sportsMessage = result.isValid
-            ? '${_exerciseProfile.name} • ${result.repCount} تکرار • زاویه ${result.jointAngleDegrees!.round()}°'
-            : 'نقاط مفصلی کافی یا قابل‌اعتماد نیستند؛ شمارش متوقف شد.';
-      });
-    } catch (error) {
-      _poseTrackStore.remove(selectedTrackId);
-      if (!mounted) return;
-      setState(() {
-        _poseLandmarks = const {};
-        _sportsMessage = 'تحلیل وضعیت بدن ناموفق بود: $error';
-      });
+        _poseTrackStore.update(
+          trackId: targetId,
+          timestampMs: timestampMs,
+          landmarks: observation.landmarks,
+        );
+        analyzed++;
+        if (_sportsAnalysisEnabled && targetId == activeId) {
+          final result = _exerciseAnalyzer.analyze(
+            trackId: targetId,
+            timestampMs: timestampMs,
+            landmarks: observation.landmarks,
+            imageAspectRatio: image.width / image.height,
+          );
+          if (result.isValid) {
+            _sportsMessage =
+                '${_exerciseProfile.name} • ${result.repCount} تکرار • زاویه ${result.jointAngleDegrees!.round()}°';
+          }
+        }
+      } catch (_) {
+        // A failed inference invalidates only this person's overlay.
+        _poseTrackStore.remove(targetId);
+        failed++;
+      }
     }
+
+    if (!mounted) return;
+    final activePose = _poseTrackStore.states[activeId]?.landmarks ?? const {};
+    setState(() {
+      _poseLandmarks = activePose;
+      if (!_sportsAnalysisEnabled) {
+        _sportsMessage =
+            'تحلیل حرکات مستقل فعال • ${_poseTrackStore.states.length} سوژه • موفق: $analyzed • ناموفق: $failed';
+      } else if (analyzed == 0) {
+        _sportsMessage =
+            'برای سوژه‌های انتخاب‌شده نقاط مفصلی قابل‌اعتماد دریافت نشد.';
+      }
+    });
   }
 
   int _poseRotationDegrees(CameraController controller) {

@@ -17,6 +17,7 @@ Pose inference is a Tracking capability and is not gated by Coach mode.
 ## Coach behavior
 
 - General pose inference runs with Coach disabled.
+- General joint-angle and angular-velocity metrics run independently for every selected person.
 - Coach exercise repetition analysis is optional and consumes the active person's pose.
 - Coach mode does not own, start, or gate the underlying pose inference pipeline.
 - Non-person targets never enter the pose scheduler. Their generic object tracking and motion behavior remains separate.
@@ -39,7 +40,7 @@ Automated tests cover:
 - NV21 90°, 180°, and 270° luma/chroma rotation, including VU pair order.
 - ROI crop bounds and crop-to-full-frame coordinate mapping.
 - NV21 ROI resizing, aspect-ratio preservation, and malformed input rejection.
-- Independent pose state by track ID, focus changes, independent stale expiry, and invalid landmark rejection.
+- Independent pose state and joint-angle/angular-velocity metrics by track ID, focus changes, independent stale expiry, and invalid landmark rejection.
 - Person-only scheduler filtering, active-target priority, round-robin fairness, and inference budget validation.
 - Camera-motion vector rotation into the same upright coordinate space as detector boxes.
 

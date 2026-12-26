@@ -945,6 +945,7 @@ class _CameraHomeScreenState extends State<CameraHomeScreen>
         ..._personTracker.activeTrackIds,
         ..._multiTargetSelection.lostTrackIds,
       };
+      _faceMatchStabilityGate.retainOnly(retainedTrackIds);
       _recognizedTrackNames.removeWhere(
         (trackId, _) => !retainedTrackIds.contains(trackId),
       );

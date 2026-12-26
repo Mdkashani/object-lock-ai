@@ -111,6 +111,42 @@ void main() {
       expect(result.changedRatio, greaterThan(0.1));
     });
 
+    test('compensates for a small global camera translation', () {
+      final analyzer = MotionAnalyzer();
+      const width = 32;
+      const height = 32;
+      final baseline = Uint8List(width * height);
+      for (var y = 0; y < height; y++) {
+        for (var x = 0; x < width; x++) {
+          baseline[y * width + x] =
+              (((x * 73856093) ^ (y * 19349663) ^ (x * y * 83492791)) % 220) + 10;
+        }
+      }
+      analyzer.analyze(
+        width: width,
+        height: height,
+        luma: baseline,
+        rowStride: width,
+      );
+      final translated = Uint8List(width * height);
+      for (var y = 0; y < height; y++) {
+        for (var x = 0; x < width; x++) {
+          final sourceX = (x + 2).clamp(0, width - 1);
+          translated[y * width + x] = baseline[y * width + sourceX];
+        }
+      }
+
+      final result = analyzer.analyze(
+        width: width,
+        height: height,
+        luma: translated,
+        rowStride: width,
+      );
+
+      expect(result.isGlobalChange, isFalse);
+      expect(result.isCameraMotion, isTrue);
+    });
+
     test('reports a synthetic camera pan as a broad scene change', () {
       final analyzer = MotionAnalyzer();
       const width = 16;
@@ -141,7 +177,8 @@ void main() {
         rowStride: width,
       );
       expect(result.isMotion, isTrue);
-      expect(result.isGlobalChange, isTrue);
+      expect(result.isGlobalChange, isFalse);
+      expect(result.isCameraMotion, isTrue);
     });
 
     test('does not report low-amplitude luma noise as motion', () {
